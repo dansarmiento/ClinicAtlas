@@ -1,0 +1,19 @@
+OSHPD_ID,FACNAME,FAC_TYPE_DESC,FAC_STATUS_DESC,COUNTY_NAME,ADDRESS,CITY,ZIP,LATITUDE,LONGITUDE
+HCAI-001,Downtown Community Clinic,Community Clinic,Open,Los Angeles,100 Main St,Los Angeles,90012,34.052235,-118.243683
+HCAI-001,Downtown Community Clinic,Community Clinic,Open,Los Angeles,100 Main St,Los Angeles,90012,34.052235,-118.243683
+HCAI-002,Hollywood Primary Clinic,Primary Care Clinic,Active,Los Angeles County,6400 Sunset Blvd,Hollywood,90028,34.098000,-118.328700
+HCAI-003,Long Beach FQHC,FQHC,Open,Los Angeles,500 Ocean Blvd,Long Beach,90802-1234,33.767000,-118.189200
+HCAI-004,Pasadena Free Clinic,Free Clinic,Licensed,Los Angeles,200 Colorado Blvd,Pasadena,91101,34.145800,-118.144500
+HCAI-005,Santa Monica Outpatient,Outpatient Clinic,Open,Los Angeles,1500 Wilshire Blvd,Santa Monica,90403,34.025900,-118.491200
+HCAI-BAD-COUNTY,Anaheim Clinic,Community Clinic,Open,Orange,100 Harbor Blvd,Anaheim,92805,33.836600,-117.914300
+HCAI-BAD-STATUS,Closed Clinic,Community Clinic,Closed,Los Angeles,200 Main St,Los Angeles,90012,34.055000,-118.240000
+HCAI-BAD-HOSP,County Acute Hospital,General Acute Care Hospital,Open,Los Angeles,1200 N State St,Los Angeles,90033,34.059000,-118.207000
+HCAI-BAD-SNF,Valley Skilled Nursing,Skilled Nursing Facility,Open,Los Angeles,300 Van Nuys Blvd,Van Nuys,91401,34.186700,-118.448900
+HCAI-BAD-HHA,Metro Home Health,Home Health Agency,Open,Los Angeles,400 Wilshire Blvd,Los Angeles,90010,34.061800,-118.309000
+HCAI-BAD-HOSPICE,Peace Hospice,Hospice,Open,Los Angeles,500 Victory Blvd,Burbank,91502,34.180800,-118.309000
+HCAI-BAD-SURG,Westside Surgical Clinic,Surgical Clinic,Open,Los Angeles,600 Olympic Blvd,Santa Monica,90404,34.020000,-118.480000
+HCAI-BAD-POBOX,PO Box Clinic,Community Clinic,Open,Los Angeles,P.O. Box 1234,Los Angeles,90012,34.052235,-118.243683
+HCAI-BAD-COORD,Missing Lat Clinic,Community Clinic,Open,Los Angeles,700 Broadway,Los Angeles,90014,,
+HCAI-BAD-ZIP,Bad Zip Clinic,Community Clinic,Open,Los Angeles,800 Broadway,Los Angeles,ABCDE,34.052235,-118.243683
+HCAI-BAD-ISLAND,Avalon Catalina Clinic,Community Clinic,Open,Los Angeles,100 Sumner Ave,Avalon,90704,33.342800,-118.328200
+HCAI-BAD-OUTSIDE,Offshore Clinic,Community Clinic,Open,Los Angeles,100 Pacific Ave,Malibu,90265,33.900000,-118.700000

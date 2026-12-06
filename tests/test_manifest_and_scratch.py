@@ -30,15 +30,27 @@ def _load_repo_manifest_dict() -> dict[str, Any]:
     return raw
 
 
-def test_repo_manifest_passes_m0_and_blocks_m1_until_locked() -> None:
+def test_repo_manifest_is_locked_at_m1_and_pending_manifest_blocks_m1() -> None:
     manifest = InputLockManifest.model_validate(_load_repo_manifest_dict())
+    assert manifest.active_milestone == MilestoneId.M1
     assert len(manifest.assets) == 7
-    assert all(entry.status == "PENDING_M1_CHECKPOINT" for entry in manifest.assets)
+    assert all(entry.status == "LOCKED" for entry in manifest.assets)
     assert all(entry.required_by_milestone == MilestoneId.M1 for entry in manifest.assets)
-
     validate_manifest_for_milestone(manifest, MilestoneId.M0)
+    validate_manifest_for_milestone(manifest, MilestoneId.M1)
+
+    pending_payload = copy.deepcopy(_load_repo_manifest_dict())
+    pending_payload["active_milestone"] = "M0"
+    for entry in pending_payload["assets"]:
+        entry["status"] = "PENDING_M1_CHECKPOINT"
+        entry["sha256"] = None
+        entry.pop("source_url", None)
+        entry.pop("acquired_date", None)
+        entry.pop("metadata", None)
+    pending_manifest = InputLockManifest.model_validate(pending_payload)
+    validate_manifest_for_milestone(pending_manifest, MilestoneId.M0)
     with pytest.raises(ValueError, match="blocked by unlocked assets"):
-        validate_manifest_for_milestone(manifest, MilestoneId.M1)
+        validate_manifest_for_milestone(pending_manifest, MilestoneId.M1)
 
 
 def test_manifest_passes_m1_when_all_assets_locked_and_rejects_bad_oci_digest() -> None:

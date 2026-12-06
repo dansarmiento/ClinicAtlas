@@ -40,6 +40,7 @@ def test_c1_mini_and_prod_registries_pass() -> None:
         ("Palmdale", 34.5794, -118.1165),
         ("Santa Clarita", 34.3917, -118.5426),
         ("Claremont", 34.0967, -117.7198),
+        ("Claremont HCAI 630012012", 34.112223, -117.699206),
         ("Pomona", 34.0551, -117.7500),
         ("Diamond Bar", 34.0286, -117.8103),
         ("Whittier", 33.9792, -118.0328),

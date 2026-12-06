@@ -9,10 +9,12 @@ description = "Mainland Los Angeles County 500-clinic geospatial healthcare util
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "pydantic>=2.10.0,<3.0.0",
+    "shapely>=2.0.0,<3.0.0",
 ]
 
 [project.scripts]
 clinic-atlas-g1 = "clinic_atlas.gates.g1:main"
+clinic-atlas-spatial = "clinic_atlas.spatial.cli:main"
 
 [dependency-groups]
 dev = [
@@ -20,6 +22,7 @@ dev = [
     "import-linter>=2.3",
     "pytest>=8.3.0",
     "ruff>=0.9.0",
+    "types-shapely>=2.0.0",
 ]
 
 [tool.hatch.build.targets.wheel]

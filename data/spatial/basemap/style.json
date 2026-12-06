@@ -1,0 +1,215 @@
+{
+  "glyphs": "./basemap/glyphs/{fontstack}/{range}.pbf",
+  "layers": [
+    {
+      "id": "background",
+      "paint": {
+        "background-color": "#f4f6f8"
+      },
+      "type": "background"
+    },
+    {
+      "id": "earth",
+      "paint": {
+        "fill-color": "#f4f6f8"
+      },
+      "source": "protomaps",
+      "source-layer": "earth",
+      "type": "fill"
+    },
+    {
+      "filter": [
+        "in",
+        [
+          "get",
+          "kind"
+        ],
+        [
+          "literal",
+          [
+            "park",
+            "nature_reserve"
+          ]
+        ]
+      ],
+      "id": "landuse_park",
+      "paint": {
+        "fill-color": "#e4eee6",
+        "fill-opacity": 0.75
+      },
+      "source": "protomaps",
+      "source-layer": "landuse",
+      "type": "fill"
+    },
+    {
+      "id": "water",
+      "paint": {
+        "fill-color": "#cfe1ee"
+      },
+      "source": "protomaps",
+      "source-layer": "water",
+      "type": "fill"
+    },
+    {
+      "id": "buildings",
+      "minzoom": 13,
+      "paint": {
+        "fill-color": "#e5e9ee",
+        "fill-opacity": 0.7
+      },
+      "source": "protomaps",
+      "source-layer": "buildings",
+      "type": "fill"
+    },
+    {
+      "filter": [
+        "in",
+        [
+          "get",
+          "kind"
+        ],
+        [
+          "literal",
+          [
+            "minor_road",
+            "other"
+          ]
+        ]
+      ],
+      "id": "roads_minor",
+      "minzoom": 11,
+      "paint": {
+        "line-color": "#ffffff",
+        "line-width": 1.0
+      },
+      "source": "protomaps",
+      "source-layer": "roads",
+      "type": "line"
+    },
+    {
+      "filter": [
+        "in",
+        [
+          "get",
+          "kind"
+        ],
+        [
+          "literal",
+          [
+            "major_road",
+            "medium_road"
+          ]
+        ]
+      ],
+      "id": "roads_major",
+      "paint": {
+        "line-color": "#e1e6ec",
+        "line-width": 1.6
+      },
+      "source": "protomaps",
+      "source-layer": "roads",
+      "type": "line"
+    },
+    {
+      "filter": [
+        "==",
+        [
+          "get",
+          "kind"
+        ],
+        "highway"
+      ],
+      "id": "roads_highway",
+      "paint": {
+        "line-color": "#d5dce5",
+        "line-width": 2.4
+      },
+      "source": "protomaps",
+      "source-layer": "roads",
+      "type": "line"
+    },
+    {
+      "id": "boundaries_county",
+      "paint": {
+        "line-color": "#94a3b8",
+        "line-dasharray": [
+          3,
+          2
+        ],
+        "line-width": 1.2
+      },
+      "source": "protomaps",
+      "source-layer": "boundaries",
+      "type": "line"
+    },
+    {
+      "filter": [
+        "in",
+        [
+          "get",
+          "kind"
+        ],
+        [
+          "literal",
+          [
+            "city",
+            "town",
+            "locality"
+          ]
+        ]
+      ],
+      "id": "places_city_labels",
+      "layout": {
+        "text-field": [
+          "get",
+          "name"
+        ],
+        "text-font": [
+          "Noto Sans Medium"
+        ],
+        "text-size": 12
+      },
+      "paint": {
+        "text-color": "#334155",
+        "text-halo-color": "#f8fafc",
+        "text-halo-width": 1.5
+      },
+      "source": "protomaps",
+      "source-layer": "places",
+      "type": "symbol"
+    },
+    {
+      "id": "roads_labels",
+      "layout": {
+        "symbol-placement": "line",
+        "text-field": [
+          "get",
+          "name"
+        ],
+        "text-font": [
+          "Noto Sans Regular"
+        ],
+        "text-size": 10
+      },
+      "minzoom": 12,
+      "paint": {
+        "text-color": "#475569",
+        "text-halo-color": "#ffffff",
+        "text-halo-width": 1.2
+      },
+      "source": "protomaps",
+      "source-layer": "roads",
+      "type": "symbol"
+    }
+  ],
+  "name": "ClinicAtlas Neutral Light",
+  "sources": {
+    "protomaps": {
+      "attribution": "OpenStreetMap contributors, Protomaps (self-hosted)",
+      "type": "vector",
+      "url": "pmtiles://./basemap/la_mainland.pmtiles"
+    }
+  },
+  "sprite": "./basemap/sprites/light",
+  "version": 8
+}

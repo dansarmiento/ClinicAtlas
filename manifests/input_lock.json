@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "active_milestone": "M0",
+  "active_milestone": "M1",
   "reference_cutoff_date": "2026-01-01",
   "run_seed_master": 20260500,
   "thread_pool_size": 1,
@@ -10,66 +10,114 @@
   "assets": [
     {
       "asset_id": "hcai_cdph_clinics_csv",
-      "status": "PENDING_M1_CHECKPOINT",
+      "status": "LOCKED",
       "required_by_milestone": "M1",
       "digest_kind": "sha256",
-      "sha256": null,
+      "sha256": "b9f0d471428181584e446f78f8bf5158f46e9c823b762546358fbe37bf9c41de",
+      "source_url": "https://data.chhs.ca.gov/dataset/3b5b80e8-6b8d-4715-b3c0-2699af6e72e5/resource/f0ae5731-fef8-417f-839d-54a0ed3a126e/download/health_facility_locations.csv",
+      "acquired_date": "2026-12-06",
       "expected_scratch_relpath": "raw/hcai/cdph_licensed_clinics.csv",
-      "description": "California HCAI / CDPH licensed primary care & community clinics CSV."
+      "description": "California HCAI / CDPH licensed primary care & community clinics CSV.",
+      "metadata": {
+        "bytes": "7424889",
+        "portal": "data.chhs.ca.gov"
+      }
     },
     {
       "asset_id": "orbstack_valhalla_image",
-      "status": "PENDING_M1_CHECKPOINT",
+      "status": "LOCKED",
       "required_by_milestone": "M1",
       "digest_kind": "oci_digest",
-      "sha256": null,
+      "sha256": "sha256:77f4f2695b647892b493aa35af74edfba386fcf6a3cafd38b87f2f566639916c",
+      "source_url": "https://ghcr.io/gis-ops/docker-valhalla/valhalla",
+      "acquired_date": "2026-12-06",
       "expected_scratch_relpath": "containers/valhalla_image_digest.txt",
-      "description": "Pinned immutable OrbStack/Docker Valhalla routing engine OCI image digest."
+      "description": "Pinned immutable OrbStack/Docker Valhalla routing engine OCI image digest.",
+      "metadata": {
+        "platform": "linux/arm64",
+        "tag": "3.5.1",
+        "valhalla_version": "3.5.1"
+      }
     },
     {
       "asset_id": "protomaps_pmtiles_build",
-      "status": "PENDING_M1_CHECKPOINT",
+      "status": "LOCKED",
       "required_by_milestone": "M1",
       "digest_kind": "sha256",
-      "sha256": null,
+      "sha256": "6bed1d0e164a81c35e5a2a9ac8c3405aec6ccebd6a0b22ef4b750a8466fcae69",
+      "source_url": "https://build.protomaps.com/20261206.pmtiles",
+      "acquired_date": "2026-12-06",
       "expected_scratch_relpath": "basemap/la_mainland.pmtiles",
-      "description": "Self-hosted Mainland LA Protomaps basemap extract (< 90 MB SI)."
+      "description": "Self-hosted Mainland LA Protomaps basemap extract (< 90 MB SI).",
+      "metadata": {
+        "bbox": "-118.96,33.68,-117.63,34.84",
+        "build_date": "2026-12-06",
+        "bytes": "80082058",
+        "maxzoom": "14",
+        "pmtiles_cli_version": "1.31.2"
+      }
     },
     {
       "asset_id": "socal_osm_pbf",
-      "status": "PENDING_M1_CHECKPOINT",
+      "status": "LOCKED",
       "required_by_milestone": "M1",
       "digest_kind": "sha256",
-      "sha256": null,
+      "sha256": "86a707c724048c0539df5c7614a678fcba7a3b92bbf20e46be3c3a819d61421b",
+      "source_url": "https://download.geofabrik.de/north-america/us/california/socal-261204.osm.pbf",
+      "acquired_date": "2026-12-06",
       "expected_scratch_relpath": "raw/osm/socal-latest.osm.pbf",
-      "description": "Geofabrik Southern California OpenStreetMap PBF extract for Valhalla tiles."
+      "description": "Geofabrik Southern California OpenStreetMap PBF extract for Valhalla tiles.",
+      "metadata": {
+        "bytes": "674116422",
+        "extract_date": "2026-12-04"
+      }
     },
     {
       "asset_id": "synthea_ca_demographics_csv",
-      "status": "PENDING_M1_CHECKPOINT",
+      "status": "LOCKED",
       "required_by_milestone": "M1",
       "digest_kind": "sha256",
-      "sha256": null,
+      "sha256": "de0d5261541df6df28c2b748a953928daef87add10d852ad987bf7721a0327ee",
+      "source_url": "https://github.com/synthetichealth/synthea/releases/download/v4.0.0/synthea-with-dependencies.jar",
+      "acquired_date": "2026-12-06",
       "expected_scratch_relpath": "raw/synthea/ca_la_demographics.csv",
-      "description": "California / LA County demographics.csv extracted from the pinned Synthea JAR."
+      "description": "California / LA County demographics.csv extracted from the pinned Synthea JAR.",
+      "metadata": {
+        "bytes": "25870455",
+        "jar_entry": "geography/demographics.csv",
+        "synthea_version": "v4.0.0"
+      }
     },
     {
       "asset_id": "synthea_jar",
-      "status": "PENDING_M1_CHECKPOINT",
+      "status": "LOCKED",
       "required_by_milestone": "M1",
       "digest_kind": "sha256",
-      "sha256": null,
+      "sha256": "ed43c20ad40ba5c3bc724503a5af032715fe3c491620b766148e7c2361e6ecc1",
+      "source_url": "https://github.com/synthetichealth/synthea/releases/download/v4.0.0/synthea-with-dependencies.jar",
+      "acquired_date": "2026-12-06",
       "expected_scratch_relpath": "tools/synthea/synthea-with-dependencies.jar",
-      "description": "Pinned Synthea executable JAR for deterministic clinical cohort simulation."
+      "description": "Pinned Synthea executable JAR for deterministic clinical cohort simulation.",
+      "metadata": {
+        "bytes": "201164144",
+        "synthea_version": "v4.0.0"
+      }
     },
     {
       "asset_id": "tiger_la_mainland_polygon",
-      "status": "PENDING_M1_CHECKPOINT",
+      "status": "LOCKED",
       "required_by_milestone": "M1",
       "digest_kind": "sha256",
-      "sha256": null,
+      "sha256": "66bef98b7d9054d7ee7dd5cb6c721ad4142e7da26afdc36a1d439edd9610c51f",
+      "source_url": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1/query?where=GEOID%3D%2706037%27&outFields=GEOID,NAME,STATE,COUNTY&outSR=4326&f=geojson",
+      "acquired_date": "2026-12-06",
       "expected_scratch_relpath": "raw/tiger/la_county_mainland_no_islands.geojson",
-      "description": "US Census TIGER/Line LA County boundary with Santa Catalina & San Clemente Islands removed."
+      "description": "US Census TIGER/Line LA County boundary with Santa Catalina & San Clemente Islands removed.",
+      "metadata": {
+        "bytes": "97180",
+        "geoid": "06037",
+        "islands_stripped": "Santa Catalina, San Clemente"
+      }
     }
   ]
 }

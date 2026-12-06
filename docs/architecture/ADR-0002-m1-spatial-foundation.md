@@ -1,0 +1,50 @@
+# ADR-0002: Milestone M1 Spatial Foundation (`wt/m1-spatial`)
+
+- **Status:** Accepted (Milestone M1 — Phase 1A + Phase 1B Approved Amendments)
+- **Date:** 2026-12-06
+- **Scope:** Layer 1 (`src/clinic_atlas/spatial/`), 500-clinic Mainland LA curation, Golden 15-clinic mini-cohort, containerized Valhalla snapping, dual Synthea facility overrides, and self-contained Protomaps basemap packaging.
+
+## Context
+Milestone M1 builds the deterministic spatial substrate for ClinicAtlas on isolated worktree branch `wt/m1-spatial` while strictly preserving all Layer 0 (`contracts/`), Layer 2 (`clinical/`), Layer 3 (`coupling/`), Layer 4 (`web/.gitkeep`), and Layer 5 (`gates/`) fences established in `ADR-0001`.
+
+Because external tools and multi-GB inputs (OrbStack, `pmtiles` CLI, HCAI CSV, TIGER/Line county polygon, Geofabrik SoCal `.osm.pbf`, Synthea JAR, and Protomaps `.pmtiles` build) are staged during a human-executed Manual External Checkpoint, M1 is split into **Phase 1A** (offline Layer 1 implementation, unit/fixture tests, deterministic `style.json` template, and governance docs) and **Phase 1B** (live build against SHA-256/OCI-locked assets and double-run determinism verification).
+
+## Decisions
+
+### 1. Minimal Layer 1 Dependencies & Zero-URL Source Discipline
+- Add **`shapely>=2.0.0,<3.0.0`** (runtime) and **`types-shapely>=2.0.0`** (dev group) to `pyproject.toml` / `uv.lock` for exact GEOS polygon validation, Channel Island stripping, and point-in-polygon (`covers`) checks including interior holes.
+- Use pure-stdlib **`http.client.HTTPConnection`** for local Valhalla `/status` and `/locate` requests, preserving zero third-party HTTP dependencies and zero `http://` / `https://` string literals in `src/`.
+- Layer 0 (`src/clinic_atlas/contracts/`) remains strictly untouched (stdlib + Pydantic v2 only).
+
+### 2. Local OrbStack Valhalla Runtime (`127.0.0.1:18002`)
+- Pin the OrbStack/Docker Valhalla container image by immutable **`oci_digest`** (`sha256:<64-hex>`, never `:latest`), recorded in `CLINIC_ATLAS_SCRATCH_DIR/containers/valhalla_image_digest.txt` and `manifests/input_lock.json`.
+- Bind the container strictly to **`127.0.0.1:18002:8002`** (avoiding default `8002` to prevent cross-repo port collisions), configured via `CLINIC_ATLAS_VALHALLA_HOST` (default `127.0.0.1`) and `CLINIC_ATLAS_VALHALLA_PORT` (default `18002`).
+
+### 3. Order-Invariant HCAI/CDPH Filtering & Fail-Closed Escalation
+- **Strict Eligibility:** Filter strictly to `LOS ANGELES` County, `OPEN`/`ACTIVE`/`LICENSED` status (`FAC_STATUS_TYPE_CODE` with explicit rejection of `LICENSE_STATUS_DESCRIPTION` starting with `INACTIVE`), and strictly non-surgical outpatient/ambulatory CHHS `FAC_FDR` categories (`PRIMARY CARE CLINIC`, `PSYCHOLOGY CLINIC`, `REHABILITATION CLINIC`, `ADULT DAY HEALTH CARE` — `1,007` Mainland LA rows yielding `618` clinics at `>= 400.0 m` spacing, whereas `PRIMARY CARE CLINIC` alone yields only `477 < 500`). Inpatient acute hospitals (`GACH`/`APH`/`CDRH`), SNFs, ICFs, home health agencies (`HHA`), hospices, surgical clinics (`ASC`/`SURGC`), dialysis centers (`ESRD`/`CDC`), congregate living (`CLHF`), correctional centers (`CTC`), PO boxes, missing/invalid coordinates, and Channel Islands (`Avalon`, `Two Harbors`, Santa Catalina, San Clemente) remain strictly excluded.
+- **Row-Order-Invariant Deduplication:** Collapse exact-identical duplicate `clinic_id` rows deterministically and fail closed (`DuplicateClinicIdError`) if duplicate `clinic_id` rows carry conflicting values—never "first row wins".
+- **Batch-Collected Escalations:** Scan the full HCAI CSV before raising `UnmappedMunicipalityError` (complete sorted unmapped city list with counts) or `BoundaryDiscrepancyError` (complete sorted list of clinics accepted by official TIGER/Line PIP but rejected by Layer 0 `MAINLAND_LA_COUNTY_GUARD_RING`).
+- **Approved Layer 0 Amendments (Phase 1B Reconciliation):**
+  1. **Claremont Eastern Boundary Envelope (`src/clinic_atlas/contracts/geo.py`):** During Phase 1B read-only audit, genuine Claremont primary care clinic `FACID=630012012` (`FAMILY HEALTH CENTER`, `34.112223, -117.699206`) inside official TIGER/Line `GEOID=06037` triggered `BoundaryDiscrepancyError` against M0's approximate `(-117.7050, 34.1100)` vertex. Refined that single vertex to `(-117.6940, 34.1100)` (`~400 m` eastern envelope clearance at `34.1100` while strictly excluding Montclair `-117.6898`, Upland `-117.6484`, Ontario, Chino, and Chino Hills). Because `MAINLAND_LA_COUNTY_GUARD_RING` is a coarse outer bounding envelope, exact Shapely `MainlandLaPolygon` point-in-polygon remains mandatory across M1/M2/M3 for border clinics and ZCTAs.
+  2. **Synthea `v4.0.0` Demographics Header Compatibility & Fail-Closed Guard (`src/clinic_atlas/contracts/municipality.py`):** Official Synthea `v4.0.0` `geography/demographics.csv` uses `STNAME` / `CTYNAME` / `NAME` (`141` unique LA County cities, `0` blank or duplicate `NAME` rows) rather than `STATE` / `COUNTY` / `NAME`. Updated `validate_municipality_map_against_demographics` (with `utf-8-sig`) to accept both schemas and fail closed on missing columns, blank `NAME`, or duplicate California / Los Angeles County `NAME` rows.
+
+### 4. Strict Multi-Pass Tiered Stratification, Valhalla `/locate` Snapping & Tier-0 Mini-Cohort
+- **Multi-Pass Facility Priority (`facility_type_priority`):** Eliminate lexicographic `FACID` bias (`ADULT DAY HEALTH CARE` carrying earlier `FACID` prefixes than `PRIMARY CARE CLINIC`) by running strict tier-ordered selection passes:
+  - **Tier `0`:** Primary/community/FQHC/free/county/rural/IHS/outpatient clinics (`PRIMARY CARE CLINIC`, etc.).
+  - **Tier `1`:** `PSYCHOLOGY CLINIC`, `REHABILITATION CLINIC`.
+  - **Tier `2`:** `ADULT DAY HEALTH CARE` (strictly residual fallback only after Tier 0 and Tier 1 cannot fill remaining slots).
+- **Hamilton Proportional Stratification (Per Tier):** For each tier in ascending priority order while `remaining = target_count - len(accepted) > 0`, allocate `min(remaining, len(tier_candidates))` slots proportionally across `synthea_city` via supply-capped Hamilton largest-remainder apportionment, breaking remainder ties alphabetically by `synthea_city`.
+- **Round-Robin Canonical Selection:** Within each tier, evaluate strata in ascending `synthea_city` order, popping candidates in ascending canonical `clinic_id` order (100% CSV row-order invariant).
+- **Deterministic `/locate` Automobile Edge Selection:** Query `POST /locate` (`costing="auto"`, `verbose=True`), filter strictly to drivable automobile edges (excluding pedestrian, cycleway, and ferry edges or `access.car == false`), round `(snapped_lat, snapped_lon)` to `6` decimals first, compute `snap_offset_meters` authoritatively via `contracts.geo.haversine_meters`, and break ties deterministically by `(snap_offset_meters, snapped_lat, snapped_lon)`.
+- **Acceptance & Overflow:** Reject and replace from the same city/tier any candidate with no drivable auto edge, `snap_offset_meters > 150.0`, post-snap boundary failure, duplicate snapped coordinate, or `< 400.0 m` pairwise Haversine separation (raw or post-snap) against all previously accepted clinics across all tiers. Reallocate within-tier deficit via largest-remainder over remaining supplied cities before advancing to the next priority tier. Final `500` records are sorted ascending by `clinic_id`.
+- **Golden 15-Clinic Mini-Cohort:** Deterministic `5 + 5 + 5` subset of `prod` `C1` across **`Los Angeles`** (urban core), **`Long Beach`** (coastal), and **`Pasadena`** (inland/SGV), ranking each city's `prod` clinics by `(facility_type_priority(facility_type), clinic_id)` before taking the top `5` per city (guaranteeing `15/15` `PRIMARY CARE CLINIC` coverage) and canonically sorting ascending by `clinic_id`.
+
+### 5. Dual Synthea Facility Overrides & JAR Header Parity
+- Emit both `primary_care_facilities.csv` (`provider_type_code="00-04"`, `category="21-01"`) and `urgent_care_facilities.csv` (`provider_type_code="12-70"`, `category=""`) under `data/spatial/synthea/{prod,mini}/` matching Synthea `v4.0.0`'s exact 19-column non-billing header (`provider_num,npi,name,address,city,state,zip,fips_county,lat,lon,phone,provider_type_code,category,emergency,upin,pin,region_code,bed_count,clia_lab_number`), with `emergency=""` and `bed_count=""` on all outpatient clinics (preventing `EncounterType.EMERGENCY` registration in Synthea `Provider.loadProviders`), `provider_num=clinic_id`, deterministic unique 10-digit `npi`, `city=synthea_city`, `state="CA"`, `zip=zip_code`, `fips_county="037"`, and 6-decimal `lat`/`lon` from snapped `C1`.
+- Inspect bundled provider CSV headers directly inside the locked `synthea-with-dependencies.jar` via `zipfile`, mapping recognized non-billing columns case-insensitively while failing closed on any unrecognized column, billing/RCM token, `emergency` in `{"true", "yes"}`, wrong `provider_type_code`, non-CA `state`, wrong `fips_county`, or malformed/duplicate `npi`.
+
+### 6. Pre-M4 `web/.gitkeep` Preservation & Subpath-Safe Basemap Style
+- Committed small deterministic text artifacts live outside `web/` under `data/spatial/` (`la_county_mainland_no_islands.geojson`, `c1_clinics_prod.json`, `c1_clinics_mini.json`, `synthea/{prod,mini}/*.csv`, `basemap/style.json`).
+- Heavy binary/staged basemap assets (`basemap/la_mainland.pmtiles < 90_000_000` SI bytes, `basemap/glyphs/`, `basemap/sprites/`) and Valhalla tiles live strictly off-repo in `CLINIC_ATLAS_SCRATCH_DIR`.
+- `data/spatial/basemap/style.json` uses subpath-safe relative references (`pmtiles://./basemap/la_mainland.pmtiles`, `./basemap/glyphs/{fontstack}/{range}.pbf`, `./basemap/sprites/light`) with zero external HTTP/HTTPS/`file` URLs; M4's MapLibre client will resolve relative paths against `document.baseURI` when hosted under subpaths.
+- `clinic-atlas-spatial verify` runs Stage 1A–1B twice from scratch using fresh uncached `HttpValhallaClient` instances and asserts bit-for-bit SHA-256 identity across Run 1, Run 2, and committed `data/spatial/` outputs.

@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from clinic_atlas.contracts import (
     MunicipalityNormalizationMap,
+    resolve_scratch_asset_path,
     validate_municipality_map_against_demographics,
 )
 
@@ -25,12 +26,62 @@ def _load_map_dict() -> dict[str, Any]:
     return raw
 
 
-def test_repo_municipality_map_passes_against_m0_fixture() -> None:
-    norm_map = MunicipalityNormalizationMap.model_validate(_load_map_dict())
+def test_repo_municipality_map_passes_against_official_synthea_and_m0_fixture(
+    tmp_path: Path,
+) -> None:
+    live_map = MunicipalityNormalizationMap.model_validate(_load_map_dict())
+    assert live_map.validation_mode == "OFFICIAL_SYNTHEA_JAR"
+    official_demo = resolve_scratch_asset_path(_REPO_ROOT, "raw/synthea/ca_la_demographics.csv")
+    live_matched = validate_municipality_map_against_demographics(live_map, official_demo)
+    assert "Los Angeles" in live_matched
+    assert "Avalon" not in live_matched
+
+    # Verify M0 fixture schema (STATE, COUNTY, NAME) against an M0 synthetic map
+    m0_payload = copy.deepcopy(_load_map_dict())
+    m0_payload["validation_mode"] = "M0_SYNTHETIC_FIXTURE"
+    m0_payload["mappings"] = {"HOLLYWOOD": "Los Angeles", "LONG BEACH": "Long Beach"}
+    m0_map = MunicipalityNormalizationMap.model_validate(m0_payload)
     fixture = _REPO_ROOT / "tests" / "fixtures" / "synthea_demographics_m0_fixture.csv"
-    matched = validate_municipality_map_against_demographics(norm_map, fixture)
-    assert "Los Angeles" in matched
-    assert "Avalon" not in matched
+    m0_matched = validate_municipality_map_against_demographics(m0_map, fixture)
+    assert m0_matched == {"Los Angeles", "Long Beach"}
+
+    # Verify Synthea v4.0.0 schema (STNAME, CTYNAME, NAME) positive and negative cases
+    v4_csv = tmp_path / "v4_demo.csv"
+    v4_csv.write_text(
+        "ID,COUNTY,NAME,STNAME,CTYNAME\n"
+        "1,37,Los Angeles,California,Los Angeles County\n"
+        "2,37,Long Beach,California,Los Angeles County\n",
+        encoding="utf-8-sig",
+    )
+    assert validate_municipality_map_against_demographics(m0_map, v4_csv) == {
+        "Los Angeles",
+        "Long Beach",
+    }
+
+    bad_cols_csv = tmp_path / "missing_cols.csv"
+    bad_cols_csv.write_text("FOO,BAR\n1,2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="missing required columns"):
+        validate_municipality_map_against_demographics(m0_map, bad_cols_csv)
+
+    blank_name_csv = tmp_path / "blank_name.csv"
+    blank_name_csv.write_text(
+        "STNAME,CTYNAME,NAME\n"
+        "California,Los Angeles County,Los Angeles\n"
+        "California,Los Angeles County,\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Blank California / Los Angeles County NAME"):
+        validate_municipality_map_against_demographics(m0_map, blank_name_csv)
+
+    dup_name_csv = tmp_path / "dup_name.csv"
+    dup_name_csv.write_text(
+        "STNAME,CTYNAME,NAME\n"
+        "California,Los Angeles County,Los Angeles\n"
+        "California,Los Angeles County,Los Angeles\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Duplicate California / Los Angeles County NAME"):
+        validate_municipality_map_against_demographics(m0_map, dup_name_csv)
 
 
 def test_municipality_map_rejects_avalon_and_unmatched_target(tmp_path: Path) -> None:

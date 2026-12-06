@@ -57,18 +57,35 @@ def validate_municipality_map_against_demographics(
         raise FileNotFoundError(f"Demographics CSV not found: {demographics_csv_path}")
 
     la_cities: set[str] = set()
-    with demographics_csv_path.open("r", encoding="utf-8", newline="") as handle:
+    with demographics_csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
-        required_cols = {"STATE", "COUNTY", "NAME"}
-        if reader.fieldnames is None or not required_cols.issubset(set(reader.fieldnames)):
+        field_set = set(reader.fieldnames or ())
+        v4_cols = {"STNAME", "CTYNAME", "NAME"}
+        m0_cols = {"STATE", "COUNTY", "NAME"}
+        if v4_cols.issubset(field_set):
+            state_col, county_col = "STNAME", "CTYNAME"
+        elif m0_cols.issubset(field_set):
+            state_col, county_col = "STATE", "COUNTY"
+        else:
             raise ValueError(
-                f"Demographics CSV {demographics_csv_path} missing columns {required_cols}."
+                f"Demographics CSV {demographics_csv_path} missing required columns "
+                f"({v4_cols} or {m0_cols})."
             )
         for row in reader:
-            state = (row.get("STATE") or "").strip()
-            county = (row.get("COUNTY") or "").strip()
+            state = (row.get(state_col) or "").strip()
+            county = (row.get(county_col) or "").strip()
             name = (row.get("NAME") or "").strip()
-            if state == "California" and county in {"Los Angeles", "Los Angeles County"} and name:
+            if state == "California" and county in {"Los Angeles", "Los Angeles County"}:
+                if not name:
+                    raise ValueError(
+                        f"Blank California / Los Angeles County NAME row detected in "
+                        f"{demographics_csv_path}."
+                    )
+                if name in la_cities:
+                    raise ValueError(
+                        f"Duplicate California / Los Angeles County NAME '{name}' detected in "
+                        f"{demographics_csv_path}."
+                    )
                 la_cities.add(name)
 
     if not la_cities:

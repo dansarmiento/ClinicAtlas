@@ -41,7 +41,7 @@ MAINLAND_LA_COUNTY_GUARD_RING: tuple[tuple[float, float], ...] = (
     (-117.6460, 34.8233),  # NE Kern / San Bernardino / LA tripoint
     (-117.6460, 34.2600),  # Wrightwood / Mt Baldy eastern border
     (-117.6850, 34.1400),  # San Antonio Canyon stepping west of Upland
-    (-117.7050, 34.1100),  # San Antonio Creek east of Claremont, west of Upland/Montclair
+    (-117.6940, 34.1100),  # Claremont east border west of Montclair/Upland (ADR-0002)
     (-117.7150, 34.0400),  # East of Pomona, west of Montclair/Ontario/Chino
     (-117.7600, 34.0100),  # South Pomona / Phillips Ranch west of Chino
     (-117.7850, 33.9800),  # Diamond Bar south border west of Chino Hills
