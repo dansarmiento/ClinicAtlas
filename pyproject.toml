@@ -1,0 +1,91 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "clinic-atlas"
+version = "0.1.0"
+description = "Mainland Los Angeles County 500-clinic geospatial healthcare utilization analytics"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pydantic>=2.10.0,<3.0.0",
+]
+
+[project.scripts]
+clinic-atlas-g1 = "clinic_atlas.gates.g1:main"
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.28.0",
+    "import-linter>=2.3",
+    "pytest>=8.3.0",
+    "ruff>=0.9.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/clinic_atlas"]
+
+[tool.uv]
+required-version = ">=0.13.10"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "TID", "PT"]
+
+[tool.basedpyright]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+include = ["src", "tests"]
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["-ra"]
+
+[tool.importlinter]
+root_package = "clinic_atlas"
+
+[[tool.importlinter.contracts]]
+name = "Layer 0 contracts cannot import any higher layer"
+type = "forbidden"
+source_modules = ["clinic_atlas.contracts"]
+forbidden_modules = [
+    "clinic_atlas.spatial",
+    "clinic_atlas.clinical",
+    "clinic_atlas.coupling",
+    "clinic_atlas.gates",
+]
+
+[[tool.importlinter.contracts]]
+name = "Layer 1 spatial may only depend on Layer 0 contracts"
+type = "forbidden"
+source_modules = ["clinic_atlas.spatial"]
+forbidden_modules = [
+    "clinic_atlas.clinical",
+    "clinic_atlas.coupling",
+    "clinic_atlas.gates",
+]
+
+[[tool.importlinter.contracts]]
+name = "Layer 2 clinical may only depend on Layer 0 contracts"
+type = "forbidden"
+source_modules = ["clinic_atlas.clinical"]
+forbidden_modules = [
+    "clinic_atlas.spatial",
+    "clinic_atlas.coupling",
+    "clinic_atlas.gates",
+]
+
+[[tool.importlinter.contracts]]
+name = "Layer 3 coupling cannot depend on Layer 5 gates"
+type = "forbidden"
+source_modules = ["clinic_atlas.coupling"]
+forbidden_modules = [
+    "clinic_atlas.gates",
+]

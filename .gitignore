@@ -1,0 +1,34 @@
+# Python & tooling
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+.coverage
+htmlcov/
+
+# OS
+.DS_Store
+._*
+
+# Multi-GB geospatial, routing, simulation, and database scratch artifacts
+*.pmtiles
+*.osm.pbf
+*.duckdb
+*.duckdb.wal
+*.jar
+scratch/
+*.parquet
+*.shp
+*.dbf
+*.shx
+*.prj
+
+# Future web build artifacts (M4+)
+web/node_modules/
+web/dist/
