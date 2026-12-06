@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "active_milestone": "M1",
+  "active_milestone": "M2",
   "reference_cutoff_date": "2026-01-01",
   "run_seed_master": 20260500,
   "thread_pool_size": 1,

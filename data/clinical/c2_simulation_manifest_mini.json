@@ -1,0 +1,48 @@
+{
+  "city_batch_specs": [
+    {
+      "clinician_seed_cs": 947053764,
+      "population_size": 350,
+      "seed_s": 668708946,
+      "synthea_city": "Long Beach"
+    },
+    {
+      "clinician_seed_cs": 1877881083,
+      "population_size": 350,
+      "seed_s": 561880084,
+      "synthea_city": "Los Angeles"
+    },
+    {
+      "clinician_seed_cs": 1311778923,
+      "population_size": 350,
+      "seed_s": 921564228,
+      "synthea_city": "Pasadena"
+    }
+  ],
+  "input_clinic_registry_sha256": "31a83ed95f24ac2980781863a6f7a189749f23eba454d1df6266a6c44f620670",
+  "output_table_hashes": {
+    "conditions": "13d5b59755c7c291008dabb1e1a3d2643e688a82b97b2629768021c3aa9dafb0",
+    "encounters": "bfd7acae3d27cf692016d89adba8a139e48ede6f47c87ead062a4781baab16a7",
+    "imaging_studies": "8123f2b104477080c34d54aa3a63a929f280bd81fd00dd54596d1f3b7adca13d",
+    "observations": "2b1fb9e6ef280d767942eed512fefe53b0353041e3d1ce7430b59153b0ab2134",
+    "organizations": "8bacea9d1e6a973e011c630d868f680d851706a87252f03d10a781296ed2c70d",
+    "patients": "5f6c220f01e3ac546c52a7fc287456f74d8f9135e31cd32c2a134019b7a1f557",
+    "procedures": "e4650fac98fee2206049bf2cb89f0e90506b25bd7840cd8889130fbdbb532361",
+    "providers": "23bfd103ca48720b7b627a9f81a24f3641bb7ba40d3b35da273825d46819dabe"
+  },
+  "reference_cutoff_date": "2026-01-01",
+  "run_seed_master": 20260500,
+  "schema_version": "1.0",
+  "synthea_version": "4.0.0",
+  "table_row_counts": {
+    "conditions": 32406,
+    "encounters": 48749,
+    "imaging_studies": 2071,
+    "observations": 522662,
+    "organizations": 486,
+    "patients": 1050,
+    "procedures": 103665,
+    "providers": 554
+  },
+  "thread_pool_size": 1
+}

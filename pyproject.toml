@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Mainland Los Angeles County 500-clinic geospatial healthcare utilization analytics"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "duckdb>=1.2.0,<2.0.0",
     "pydantic>=2.10.0,<3.0.0",
     "shapely>=2.0.0,<3.0.0",
 ]
@@ -15,6 +16,7 @@ dependencies = [
 [project.scripts]
 clinic-atlas-g1 = "clinic_atlas.gates.g1:main"
 clinic-atlas-spatial = "clinic_atlas.spatial.cli:main"
+clinic-atlas-clinical = "clinic_atlas.clinical.cli:main"
 
 [dependency-groups]
 dev = [

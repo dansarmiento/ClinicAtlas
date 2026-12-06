@@ -1,0 +1,337 @@
+{
+  "c2_manifest_sha256": "9f9e950d71c3e15432054de5f5e7ede13430f4bdf1471ccc3bbe3a0dc27c4f8d",
+  "cohort_mode": "mini",
+  "encounter_class_breakdown": [
+    {
+      "direct_c1_24m": 0,
+      "downstream_empaneled_24m": 4275,
+      "encounterclass": "ambulatory",
+      "total_24m": 4425,
+      "unempaneled_non_c1_24m": 150
+    },
+    {
+      "direct_c1_24m": 0,
+      "downstream_empaneled_24m": 327,
+      "encounterclass": "emergency",
+      "total_24m": 356,
+      "unempaneled_non_c1_24m": 29
+    },
+    {
+      "direct_c1_24m": 0,
+      "downstream_empaneled_24m": 86,
+      "encounterclass": "home",
+      "total_24m": 86,
+      "unempaneled_non_c1_24m": 0
+    },
+    {
+      "direct_c1_24m": 0,
+      "downstream_empaneled_24m": 13,
+      "encounterclass": "hospice",
+      "total_24m": 13,
+      "unempaneled_non_c1_24m": 0
+    },
+    {
+      "direct_c1_24m": 0,
+      "downstream_empaneled_24m": 94,
+      "encounterclass": "inpatient",
+      "total_24m": 96,
+      "unempaneled_non_c1_24m": 2
+    },
+    {
+      "direct_c1_24m": 0,
+      "downstream_empaneled_24m": 1138,
+      "encounterclass": "outpatient",
+      "total_24m": 1219,
+      "unempaneled_non_c1_24m": 81
+    },
+    {
+      "direct_c1_24m": 0,
+      "downstream_empaneled_24m": 26,
+      "encounterclass": "snf",
+      "total_24m": 28,
+      "unempaneled_non_c1_24m": 2
+    },
+    {
+      "direct_c1_24m": 426,
+      "downstream_empaneled_24m": 0,
+      "encounterclass": "urgentcare",
+      "total_24m": 426,
+      "unempaneled_non_c1_24m": 0
+    },
+    {
+      "direct_c1_24m": 0,
+      "downstream_empaneled_24m": 51,
+      "encounterclass": "virtual",
+      "total_24m": 51,
+      "unempaneled_non_c1_24m": 0
+    },
+    {
+      "direct_c1_24m": 1951,
+      "downstream_empaneled_24m": 0,
+      "encounterclass": "wellness",
+      "total_24m": 1951,
+      "unempaneled_non_c1_24m": 0
+    }
+  ],
+  "input_clinic_registry_sha256": "31a83ed95f24ac2980781863a6f7a189749f23eba454d1df6266a6c44f620670",
+  "schema_version": "1.0",
+  "tier1_clinics": [
+    {
+      "clinic_id": "630001181",
+      "direct_encounters_24m": 336,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 2773,
+      "direct_procedures_24m": 1435,
+      "downstream_imaging_24m": 90,
+      "downstream_procedures_24m": 2054,
+      "downstream_referrals_24m": 860,
+      "panel_size": 158,
+      "rollup_sha256": "855c423c54db1214f92326a30658563dae1552cfc28b991f848a3dcfc6964b6c",
+      "synthea_city": "Los Angeles"
+    },
+    {
+      "clinic_id": "630001201",
+      "direct_encounters_24m": 96,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 794,
+      "direct_procedures_24m": 357,
+      "downstream_imaging_24m": 25,
+      "downstream_procedures_24m": 431,
+      "downstream_referrals_24m": 178,
+      "panel_size": 41,
+      "rollup_sha256": "0bc96eed6e5101024eeb6a055f5127e84b4bf7a88bd76d06502e4fde9a2068e1",
+      "synthea_city": "Los Angeles"
+    },
+    {
+      "clinic_id": "630002181",
+      "direct_encounters_24m": 38,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 331,
+      "direct_procedures_24m": 208,
+      "downstream_imaging_24m": 19,
+      "downstream_procedures_24m": 157,
+      "downstream_referrals_24m": 71,
+      "panel_size": 20,
+      "rollup_sha256": "d4316351398330f9e0d3906a6a0c7591775213408ea5ee07f266342498fe9d2a",
+      "synthea_city": "Los Angeles"
+    },
+    {
+      "clinic_id": "630002361",
+      "direct_encounters_24m": 109,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 590,
+      "direct_procedures_24m": 425,
+      "downstream_imaging_24m": 6,
+      "downstream_procedures_24m": 378,
+      "downstream_referrals_24m": 209,
+      "panel_size": 50,
+      "rollup_sha256": "c4d514cfe670e546d5eb733cfb3a55500feaaa968600eda1b7ffa9ea51c476ec",
+      "synthea_city": "Los Angeles"
+    },
+    {
+      "clinic_id": "630003621",
+      "direct_encounters_24m": 109,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 1305,
+      "direct_procedures_24m": 505,
+      "downstream_imaging_24m": 20,
+      "downstream_procedures_24m": 769,
+      "downstream_referrals_24m": 461,
+      "panel_size": 41,
+      "rollup_sha256": "0cde421a0366b93e31c9164c47022fe98d32ddffafe8b0787d1f6b4beb2c93ac",
+      "synthea_city": "Los Angeles"
+    },
+    {
+      "clinic_id": "630011773",
+      "direct_encounters_24m": 203,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 2798,
+      "direct_procedures_24m": 946,
+      "downstream_imaging_24m": 15,
+      "downstream_procedures_24m": 751,
+      "downstream_referrals_24m": 434,
+      "panel_size": 87,
+      "rollup_sha256": "adbb02de9736c40be3c41a8846f2cf9a8cf6f386ea657d6a0713778959cf5910",
+      "synthea_city": "Long Beach"
+    },
+    {
+      "clinic_id": "630013016",
+      "direct_encounters_24m": 58,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 475,
+      "direct_procedures_24m": 241,
+      "downstream_imaging_24m": 4,
+      "downstream_procedures_24m": 245,
+      "downstream_referrals_24m": 145,
+      "panel_size": 29,
+      "rollup_sha256": "0fd691b59556a204276878ca726074c33321c6e36a52130f9794d694c728c2b4",
+      "synthea_city": "Long Beach"
+    },
+    {
+      "clinic_id": "630013785",
+      "direct_encounters_24m": 140,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 1301,
+      "direct_procedures_24m": 634,
+      "downstream_imaging_24m": 81,
+      "downstream_procedures_24m": 826,
+      "downstream_referrals_24m": 389,
+      "panel_size": 65,
+      "rollup_sha256": "a705b6b51562f07bed27558b6cd2e24023bb824b404dd73fbef3a5552656112e",
+      "synthea_city": "Long Beach"
+    },
+    {
+      "clinic_id": "630014278",
+      "direct_encounters_24m": 151,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 2245,
+      "direct_procedures_24m": 506,
+      "downstream_imaging_24m": 16,
+      "downstream_procedures_24m": 419,
+      "downstream_referrals_24m": 201,
+      "panel_size": 41,
+      "rollup_sha256": "82f81e56eeac82c7d94911c0ab5515e8dabc1cb1af5b19e5bee886d6f5faa9eb",
+      "synthea_city": "Long Beach"
+    },
+    {
+      "clinic_id": "630015305",
+      "direct_encounters_24m": 350,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 4143,
+      "direct_procedures_24m": 1383,
+      "downstream_imaging_24m": 50,
+      "downstream_procedures_24m": 1835,
+      "downstream_referrals_24m": 944,
+      "panel_size": 134,
+      "rollup_sha256": "ffb4d85fbf33f465ae12d12a06f186a36da5caa6d0cf778c98356009ce412904",
+      "synthea_city": "Long Beach"
+    },
+    {
+      "clinic_id": "630016939",
+      "direct_encounters_24m": 195,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 1614,
+      "direct_procedures_24m": 832,
+      "downstream_imaging_24m": 18,
+      "downstream_procedures_24m": 918,
+      "downstream_referrals_24m": 458,
+      "panel_size": 88,
+      "rollup_sha256": "3a1c005a4bcfea728d86b2ecceac57801470cdbbca7d40b5d6259bfa6610e96a",
+      "synthea_city": "Pasadena"
+    },
+    {
+      "clinic_id": "630017326",
+      "direct_encounters_24m": 182,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 1844,
+      "direct_procedures_24m": 816,
+      "downstream_imaging_24m": 39,
+      "downstream_procedures_24m": 1111,
+      "downstream_referrals_24m": 578,
+      "panel_size": 77,
+      "rollup_sha256": "0be814e81ff5eb5bfa1d9ac09c15d502ec72c06cf1278be7a4dd0446a7e4844b",
+      "synthea_city": "Pasadena"
+    },
+    {
+      "clinic_id": "630019847",
+      "direct_encounters_24m": 64,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 1126,
+      "direct_procedures_24m": 338,
+      "downstream_imaging_24m": 4,
+      "downstream_procedures_24m": 284,
+      "downstream_referrals_24m": 102,
+      "panel_size": 26,
+      "rollup_sha256": "952375623fb3a45eb5f7dfa53d1fbdec177401008f3faa18c0bf7d5f899a3aa3",
+      "synthea_city": "Pasadena"
+    },
+    {
+      "clinic_id": "630024599",
+      "direct_encounters_24m": 101,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 1527,
+      "direct_procedures_24m": 400,
+      "downstream_imaging_24m": 14,
+      "downstream_procedures_24m": 353,
+      "downstream_referrals_24m": 188,
+      "panel_size": 36,
+      "rollup_sha256": "5788690e8b8e100964ceea42c3620f20c8d5702331019b4dfe8d912f35de4362",
+      "synthea_city": "Pasadena"
+    },
+    {
+      "clinic_id": "630027501",
+      "direct_encounters_24m": 245,
+      "direct_imaging_24m": 0,
+      "direct_labs_24m": 2824,
+      "direct_procedures_24m": 1141,
+      "downstream_imaging_24m": 70,
+      "downstream_procedures_24m": 1474,
+      "downstream_referrals_24m": 792,
+      "panel_size": 95,
+      "rollup_sha256": "6c46e25d92e78336df50d0280885f0453914881027af0b09fd76c3f63a265b1c",
+      "synthea_city": "Pasadena"
+    }
+  ],
+  "tier2_countywide": {
+    "empaneled_patients": 988,
+    "encounters_24m": {
+      "direct_c1_24m": 2377,
+      "downstream_empaneled_24m": 6010,
+      "staged_24m_grand_total": 8651,
+      "unempaneled_non_c1_24m": 264
+    },
+    "imaging_24m": {
+      "direct_c1_24m": 0,
+      "downstream_empaneled_24m": 471,
+      "staged_24m_grand_total": 471,
+      "unempaneled_non_c1_24m": 0
+    },
+    "labs_24m": {
+      "direct_c1_24m": 25690,
+      "downstream_empaneled_24m": 24469,
+      "staged_24m_grand_total": 50194,
+      "unempaneled_non_c1_24m": 35
+    },
+    "null_encounter_audit_counts": {
+      "conditions": 0,
+      "imaging_studies": 0,
+      "observations": 0,
+      "procedures": 0
+    },
+    "procedure_audit_direct": {
+      "clinical_intervention_24m": 1054,
+      "collapsed_duplicate_rows": 0,
+      "raw_24m_rows": 10167,
+      "reconciled_24m_rows": 10167,
+      "routine_screening_or_counseling_24m": 9113
+    },
+    "procedure_audit_total": {
+      "clinical_intervention_24m": 10598,
+      "collapsed_duplicate_rows": 0,
+      "raw_24m_rows": 22861,
+      "reconciled_24m_rows": 22861,
+      "routine_screening_or_counseling_24m": 12263
+    },
+    "procedures_24m_raw": {
+      "direct_c1_24m": 10167,
+      "downstream_empaneled_24m": 12005,
+      "staged_24m_grand_total": 22861,
+      "unempaneled_non_c1_24m": 689
+    },
+    "procedures_24m_reconciled": {
+      "direct_c1_24m": 10167,
+      "downstream_empaneled_24m": 12005,
+      "staged_24m_grand_total": 22861,
+      "unempaneled_non_c1_24m": 689
+    },
+    "stripped_non_clinical_column_count": 19,
+    "total_staged_patients": 1050,
+    "unempaneled_patients": 62,
+    "unexpected_csv_count": 0
+  },
+  "window_bounds": {
+    "window_end_date": "2026-01-01",
+    "window_months": 24,
+    "window_start_date": "2024-01-01"
+  }
+}
