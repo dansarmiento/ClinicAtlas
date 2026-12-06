@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from enum import StrEnum
 from typing import Literal
@@ -17,7 +18,43 @@ from clinic_atlas.contracts.common import (
     StrictBool,
     StrictContractModel,
 )
-from clinic_atlas.contracts.geo import assert_mainland_la_point
+from clinic_atlas.contracts.geo import (
+    SAN_CLEMENTE_EXCLUSION_RING,
+    SANTA_CATALINA_EXCLUSION_RING,
+    assert_mainland_la_point,
+    point_in_ring,
+)
+
+# Bounded Southern California mainland envelope for verbatim Synthea raw_home_* audit inputs
+# (accommodates LA County border ZCTA jitter and Long Beach Harbor coordinates while
+# strictly excluding Santa Catalina & San Clemente Islands and out-of-region coordinates).
+_RAW_HOME_MIN_LAT: float = 33.50
+_RAW_HOME_MAX_LAT: float = 35.10
+_RAW_HOME_MIN_LON: float = -119.30
+_RAW_HOME_MAX_LON: float = -117.20
+
+
+def _assert_raw_home_socal_no_islands(lat: float, lon: float) -> None:
+    """Validate verbatim Synthea raw_home_* coordinates excluding Channel Islands."""
+    if not (math.isfinite(lat) and math.isfinite(lon)):
+        raise ValueError("Coordinates must be finite floats.")
+    if point_in_ring(lon, lat, SANTA_CATALINA_EXCLUSION_RING):
+        raise ValueError(
+            f"Point ({lat}, {lon}) falls inside excluded Santa Catalina Island boundary."
+        )
+    if point_in_ring(lon, lat, SAN_CLEMENTE_EXCLUSION_RING):
+        raise ValueError(
+            f"Point ({lat}, {lon}) falls inside excluded San Clemente Island boundary."
+        )
+    if not (
+        _RAW_HOME_MIN_LAT <= lat <= _RAW_HOME_MAX_LAT
+        and _RAW_HOME_MIN_LON <= lon <= _RAW_HOME_MAX_LON
+    ):
+        raise ValueError(
+            f"Raw home point ({lat}, {lon}) is outside Southern California mainland envelope "
+            f"[{_RAW_HOME_MIN_LAT}, {_RAW_HOME_MAX_LAT}] x "
+            f"[{_RAW_HOME_MIN_LON}, {_RAW_HOME_MAX_LON}]."
+        )
 
 
 class CatchmentBand(StrEnum):
@@ -57,7 +94,7 @@ class SpatialCouplingRow(StrictContractModel):
 
     @model_validator(mode="after")
     def _validate_row(self) -> SpatialCouplingRow:
-        assert_mainland_la_point(self.raw_home_lat, self.raw_home_lon)
+        _assert_raw_home_socal_no_islands(self.raw_home_lat, self.raw_home_lon)
         assert_mainland_la_point(self.snapped_home_lat, self.snapped_home_lon)
         expected = expected_catchment_band(self.drive_seconds)
         if self.catchment_band != expected:

@@ -15,8 +15,10 @@ dependencies = [
 
 [project.scripts]
 clinic-atlas-g1 = "clinic_atlas.gates.g1:main"
+clinic-atlas-g2 = "clinic_atlas.gates.g2:main"
 clinic-atlas-spatial = "clinic_atlas.spatial.cli:main"
 clinic-atlas-clinical = "clinic_atlas.clinical.cli:main"
+clinic-atlas-coupling = "clinic_atlas.coupling.cli:main"
 
 [dependency-groups]
 dev = [

@@ -1,0 +1,189 @@
+{
+  "c3_artifact": {
+    "bytes": 449980,
+    "relpath": "c3_spatial_coupling.json",
+    "sha256": "9dd1c30cf7781077ee7cda2aeefae58a561f48e9c605628e3c82f7dc792158f5"
+  },
+  "c4_artifact": {
+    "bytes": 5879,
+    "relpath": "c4_clinic_summary.geojson",
+    "sha256": "c1d0697cee44eb3101c9884370bd1fdbb40dd60fc951e0c8f656a0f02f1cb342"
+  },
+  "c5_shards": [
+    {
+      "bytes": 34996,
+      "relpath": "c5/630001181.json",
+      "sha256": "91a44cb9bf9910869bd21c9f322ec3c0ab9d0f4f71250e09d9ffbdd7bc270433"
+    },
+    {
+      "bytes": 37885,
+      "relpath": "c5/630001201.json",
+      "sha256": "688074605d61a1a913382abfd3364f530db32e07301478bf375a13a428855f0f"
+    },
+    {
+      "bytes": 37854,
+      "relpath": "c5/630002181.json",
+      "sha256": "54c391491b00457694b28cdd609198a4ded6f4ead64b44e6c829b1161d32c93d"
+    },
+    {
+      "bytes": 33378,
+      "relpath": "c5/630002361.json",
+      "sha256": "3c37da980e2d3e4f21fdd074b0416af5c3debf528328483753016e8e43df536c"
+    },
+    {
+      "bytes": 35565,
+      "relpath": "c5/630003621.json",
+      "sha256": "12d4ccbf17b28e32f7c1b97d7fc902173ca2ddb3930519726b7e3030c3908d58"
+    },
+    {
+      "bytes": 27393,
+      "relpath": "c5/630011773.json",
+      "sha256": "627c866b23d9320df6d55ec4870c10a6eae5cf053c18aedb382059dc039bb408"
+    },
+    {
+      "bytes": 27012,
+      "relpath": "c5/630013016.json",
+      "sha256": "ddb975090c6d61f7164ee0543efd92fb8b45ba00ec9e5488a4699d2f971d572b"
+    },
+    {
+      "bytes": 31294,
+      "relpath": "c5/630013785.json",
+      "sha256": "98214b6fc44babe153a35408f36b3f1e92c0b429a761c7fb3ea361bd57bad71e"
+    },
+    {
+      "bytes": 24231,
+      "relpath": "c5/630014278.json",
+      "sha256": "7fda9d33ef02986065fd743e693e1f666f3f47db0fd25ac0bda6e67eed0d5112"
+    },
+    {
+      "bytes": 25701,
+      "relpath": "c5/630015305.json",
+      "sha256": "9cbeb3729c9f6b9c371fa470cb42a3d6d3c106c44c2bcdfd4541f66d22b7664e"
+    },
+    {
+      "bytes": 35922,
+      "relpath": "c5/630016939.json",
+      "sha256": "3a6ded2fe56b8b58d9b1e484e5ec3370cf950cd299d483f8f738df6ff1881c5b"
+    },
+    {
+      "bytes": 33812,
+      "relpath": "c5/630017326.json",
+      "sha256": "eab6d84a301408a07d3b80f0627c8fbc1096be0b48415dc7efb6fa7c94beb1a6"
+    },
+    {
+      "bytes": 35312,
+      "relpath": "c5/630019847.json",
+      "sha256": "18b539c5a973ae49aa8a89d42b32f7c85a32f8886c2cb598d3483921ddf616c6"
+    },
+    {
+      "bytes": 39104,
+      "relpath": "c5/630024599.json",
+      "sha256": "0f424f4eaf8e1cd5b17cd4e92c620510a5ae1482c2b7a69d9b7673ec2bdd5e25"
+    },
+    {
+      "bytes": 37606,
+      "relpath": "c5/630027501.json",
+      "sha256": "fb3e269c43303857137edbc11af8337bd1c8c93f873db09bd54e1938f8f74042"
+    }
+  ],
+  "c6a_artifact": {
+    "bytes": 2123,
+    "relpath": "c6a_peer_matrix.json",
+    "sha256": "aa992418372df8be7802708d91919c4b673d0395820d934fd320bcfbc2122bc7"
+  },
+  "c6b_shards": [
+    {
+      "bytes": 24947,
+      "relpath": "c6b/630001181.json",
+      "sha256": "5f992340e20e70ff9d05f83f8fa73fd0c186dc7851c2a395714957d339b3171e"
+    },
+    {
+      "bytes": 18086,
+      "relpath": "c6b/630001201.json",
+      "sha256": "270445114788da17a5c779b4d96f44d9eedb101fb647ee022f9dc82ee78ea638"
+    },
+    {
+      "bytes": 19475,
+      "relpath": "c6b/630002181.json",
+      "sha256": "d863e417669aff7f2a0a40b2ef7b0d576ad08043a6a7c549ccb57cc445de51c3"
+    },
+    {
+      "bytes": 20444,
+      "relpath": "c6b/630002361.json",
+      "sha256": "b01d964c988ad1cd0494eec45870dc6b4708d0f7cf8617cb17d743aae8b48bac"
+    },
+    {
+      "bytes": 19474,
+      "relpath": "c6b/630003621.json",
+      "sha256": "2d0faeac484979b20282278caf55b80910b2dcf8e2f26aa820694050c1fba69f"
+    },
+    {
+      "bytes": 24092,
+      "relpath": "c6b/630011773.json",
+      "sha256": "b093decbc8b91381a1759795ff0044cc29f9611e9a93a140b117c620dcc80bef"
+    },
+    {
+      "bytes": 23776,
+      "relpath": "c6b/630013016.json",
+      "sha256": "ef33a6e3370346fba232783d8f667e07d863092a047292998c9f07e65389443b"
+    },
+    {
+      "bytes": 23812,
+      "relpath": "c6b/630013785.json",
+      "sha256": "dde4a5f25c8e0c2494b56a9ad45632ef90317fe14342dbfebd5f9d02c9d971a9"
+    },
+    {
+      "bytes": 7779,
+      "relpath": "c6b/630014278.json",
+      "sha256": "21c86a9f88936262990dc8ed24ded6fec13601c8214a78f2af334295efecfa4d"
+    },
+    {
+      "bytes": 9043,
+      "relpath": "c6b/630015305.json",
+      "sha256": "0fc8198d6f2a14a82cf2efca8a53e7b073fcb71d14dec2bdc1bd29eaaef5b634"
+    },
+    {
+      "bytes": 22264,
+      "relpath": "c6b/630016939.json",
+      "sha256": "e0ef8ff807fd9367f823f5b0fe501c4b634f7f7497dac5ec7541a7d962f7209d"
+    },
+    {
+      "bytes": 24986,
+      "relpath": "c6b/630017326.json",
+      "sha256": "96b5b1e4bcea1ba9127423b12998907e7b0c7e38b09aa4baea39141f2a31950e"
+    },
+    {
+      "bytes": 24305,
+      "relpath": "c6b/630019847.json",
+      "sha256": "4eb236a109b30fcca82622d2908263852ac24acc2f97f399b632b5ffbd42ac5a"
+    },
+    {
+      "bytes": 21792,
+      "relpath": "c6b/630024599.json",
+      "sha256": "65ebc82a5ad44988e718e42e7c205f9b0743bed782944173e44392ac10664eba"
+    },
+    {
+      "bytes": 7942,
+      "relpath": "c6b/630027501.json",
+      "sha256": "f3868ad9586196fe724746db475445a59b84fecc4c670023a0f3c00675b0ebfc"
+    }
+  ],
+  "cohort_mode": "mini",
+  "input_c1_sha256": "31a83ed95f24ac2980781863a6f7a189749f23eba454d1df6266a6c44f620670",
+  "input_c2_sha256": "9f9e950d71c3e15432054de5f5e7ede13430f4bdf1471ccc3bbe3a0dc27c4f8d",
+  "input_pmtiles_sha256": "6bed1d0e164a81c35e5a2a9ac8c3405aec6ccebd6a0b22ef4b750a8466fcae69",
+  "max_c5_shard_bytes": 39104,
+  "max_c6b_shard_bytes": 24986,
+  "pmtiles_bytes": 80082058,
+  "reconciliation_artifact": {
+    "bytes": 9426,
+    "relpath": "reconciliation_coupling.json",
+    "sha256": "5068cf2c02f73412e345328a29e710c01c231b4570703291c4622a95a4a78203"
+  },
+  "reference_cutoff_date": "2026-01-01",
+  "run_seed_master": 20260500,
+  "schema_version": "1.0",
+  "thread_pool_size": 1,
+  "total_static_release_bytes": 80879342,
+  "valhalla_version": "3.5.1"
+}
