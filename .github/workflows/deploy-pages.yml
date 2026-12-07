@@ -1,0 +1,217 @@
+name: Deploy Static Site to GitHub Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag containing the sealed production web bundle tarball"
+        required: true
+        default: "v1.0.0"
+        type: string
+      expected_manifest_sha256:
+        description: "Expected SHA-256 hex digest of release_manifest.json inside the sealed bundle"
+        required: true
+        default: "5fb5abea98ae5151da7f4f136057365feae133de83d1ce3a1cbd8c3fb9e0ca83"
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Verify Release Bundle and Deploy Pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Validate release_tag and expected_manifest_sha256 inputs
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          EXPECTED_MANIFEST_SHA256: ${{ inputs.expected_manifest_sha256 }}
+        run: |
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release_tag '${RELEASE_TAG}'. Expected semantic tag like v1.0.0." >&2
+            exit 1
+          fi
+          if [[ ! "${EXPECTED_MANIFEST_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Invalid expected_manifest_sha256 '${EXPECTED_MANIFEST_SHA256}'. Expected 64 lowercase hex chars." >&2
+            exit 1
+          fi
+
+      - name: Download sealed bundle tarball and SHA-256 checksum from GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          mkdir -p _release
+          ASSET_BASE="clinic-atlas-web-bundle-prod-${RELEASE_TAG}.tar.gz"
+          gh release download "${RELEASE_TAG}" \
+            --repo "${REPO_SLUG}" \
+            --dir _release \
+            --pattern "${ASSET_BASE}" \
+            --pattern "${ASSET_BASE}.sha256"
+          ls -lh _release
+
+      - name: Verify tarball SHA-256 digest
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          cd _release
+          ASSET_BASE="clinic-atlas-web-bundle-prod-${RELEASE_TAG}.tar.gz"
+          sha256sum -c "${ASSET_BASE}.sha256"
+
+      - name: Safely extract tarball and verify manifest_sha256 plus all 1,525 entries
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          EXPECTED_MANIFEST_SHA256: ${{ inputs.expected_manifest_sha256 }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import shutil
+          import tarfile
+          from pathlib import Path, PurePosixPath
+
+          tag = os.environ["RELEASE_TAG"]
+          expected_manifest_sha = os.environ["EXPECTED_MANIFEST_SHA256"]
+          tarball = Path("_release") / f"clinic-atlas-web-bundle-prod-{tag}.tar.gz"
+          site_dir = Path("_site").resolve()
+          if site_dir.exists():
+              shutil.rmtree(site_dir)
+          site_dir.mkdir(parents=True, exist_ok=True)
+
+          def sha256_file(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as handle:
+                  for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          # 1. Inspect every tar member before extracting (zero traversal, zero symlinks/devices).
+          with tarfile.open(tarball, mode="r:gz") as tf:
+              members = tf.getmembers()
+              if not members:
+                  raise SystemExit("Release tarball is empty.")
+              for member in members:
+                  raw_name = member.name
+                  if raw_name.startswith("/") or raw_name.startswith("\\"):
+                      raise SystemExit(f"Unsafe absolute path in tarball: {raw_name!r}")
+                  posix = PurePosixPath(raw_name)
+                  if any(part == ".." for part in posix.parts):
+                      raise SystemExit(f"Path traversal detected in tarball: {raw_name!r}")
+                  if any(part.startswith("._") or part == ".DS_Store" for part in posix.parts):
+                      raise SystemExit(f"Forbidden macOS metadata member in tarball: {raw_name!r}")
+                  if not (member.isfile() or member.isdir()):
+                      raise SystemExit(
+                          f"Unsupported tar member type (symlink/link/special): {raw_name!r}"
+                      )
+                  dest = (site_dir / posix).resolve()
+                  if dest != site_dir and not dest.is_relative_to(site_dir):
+                      raise SystemExit(f"Tarball member escapes staging root: {raw_name!r}")
+              tf.extractall(path=site_dir, filter="data")
+
+          # 2. Verify release_manifest.json 100% file-for-file (1,525 files + tree SHA-256).
+          manifest_path = site_dir / "release_manifest.json"
+          if not manifest_path.is_file():
+              raise SystemExit("Missing release_manifest.json after extraction.")
+          manifest_raw = manifest_path.read_bytes()
+          manifest_sha = hashlib.sha256(manifest_raw).hexdigest()
+          if manifest_sha != expected_manifest_sha:
+              raise SystemExit(
+                  f"release_manifest.json SHA-256 mismatch: "
+                  f"actual={manifest_sha} != expected={expected_manifest_sha}"
+              )
+          manifest = json.loads(manifest_raw.decode("utf-8"))
+
+          expected_files = manifest.get("files")
+          if not isinstance(expected_files, list) or len(expected_files) != 1525:
+              raise SystemExit(
+                  f"Expected 1525 manifest entries, got "
+                  f"{len(expected_files) if isinstance(expected_files, list) else 'invalid'}."
+              )
+          if int(manifest.get("total_files", -1)) != 1525:
+              raise SystemExit(f"Unexpected total_files={manifest.get('total_files')}.")
+          if manifest.get("cohort_mode") != "prod":
+              raise SystemExit(f"Expected cohort_mode='prod', got {manifest.get('cohort_mode')!r}.")
+
+          disk_files = {}
+          for p in sorted(site_dir.rglob("*")):
+              if p.is_file():
+                  rel = p.relative_to(site_dir).as_posix()
+                  if rel != "release_manifest.json":
+                      disk_files[rel] = p
+
+          manifest_map = {entry["relpath"]: entry for entry in expected_files}
+          if len(manifest_map) != len(expected_files):
+              raise SystemExit("Duplicate relpaths detected in release_manifest.json.")
+          if [e["relpath"] for e in expected_files] != sorted(manifest_map.keys()):
+              raise SystemExit("release_manifest.json files list is not canonically sorted.")
+
+          missing = sorted(set(manifest_map.keys()) - set(disk_files.keys()))
+          untracked = sorted(set(disk_files.keys()) - set(manifest_map.keys()))
+          if missing:
+              raise SystemExit(f"Missing files from extracted bundle: {missing[:10]}")
+          if untracked:
+              raise SystemExit(f"Untracked files in extracted bundle: {untracked[:10]}")
+
+          tree_lines = []
+          total_excl_bytes = 0
+          for rel in sorted(manifest_map.keys()):
+              entry = manifest_map[rel]
+              disk_p = disk_files[rel]
+              actual_bytes = disk_p.stat().st_size
+              actual_sha = sha256_file(disk_p)
+              if actual_bytes != int(entry["bytes"]):
+                  raise SystemExit(
+                      f"Byte mismatch for {rel}: disk={actual_bytes}, manifest={entry['bytes']}"
+                  )
+              if actual_sha != entry["sha256"]:
+                  raise SystemExit(
+                      f"SHA-256 mismatch for {rel}: disk={actual_sha}, manifest={entry['sha256']}"
+                  )
+              total_excl_bytes += actual_bytes
+              tree_lines.append(f"{actual_sha}  {rel}\n")
+
+          if total_excl_bytes != int(manifest["total_bytes_excluding_manifest"]):
+              raise SystemExit(
+                  f"total_bytes_excluding_manifest mismatch: "
+                  f"{total_excl_bytes} != {manifest['total_bytes_excluding_manifest']}"
+              )
+
+          actual_tree_sha = hashlib.sha256("".join(tree_lines).encode("utf-8")).hexdigest()
+          if actual_tree_sha != manifest["bundle_tree_sha256"]:
+              raise SystemExit(
+                  f"bundle_tree_sha256 mismatch: {actual_tree_sha} != {manifest['bundle_tree_sha256']}"
+              )
+
+          print(
+              f"Verified 1,525/1,525 files ({total_excl_bytes + len(manifest_raw):,} B total), "
+              f"tree_sha256={actual_tree_sha}, manifest_sha256={manifest_sha}"
+          )
+          PY
+
+      - name: Write .nojekyll strictly after manifest verification
+        run: touch _site/.nojekyll
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,57 @@
+# ClinicAtlas — Third-Party Notices, Open-Data Attributions & Disclaimers
+
+ClinicAtlas original source code in this repository is licensed under the MIT License
+(see `LICENSE`). Third-party software libraries, build-time engines, and upstream open
+datasets remain governed by their respective licenses and terms listed below. In
+particular, map basemap tiles and road-network routing outputs derived from OpenStreetMap
+are subject to the Open Database License (ODbL 1.0), separate from the MIT license on
+ClinicAtlas source code.
+
+---
+
+## 1. Synthetic-Data, Zero-PHI & Zero-Billing Disclaimers
+
+1. **100% Synthetic Clinical Utilization — Zero PHI:**
+   All patient panels (`35,000` active synthetic patients across `500` clinics), 24-month
+   encounter counts, SNOMED-CT procedures, LOINC laboratory observations, imaging modality
+   tallies, and demographic rollups are deterministically generated using Synthea v4.0.0
+   (`run_seed_master = 20260500`, `reference_cutoff_date = 2026-01-01`, `thread_pool_size = 1`).
+   **Zero real Protected Health Information (PHI), HIPAA-regulated records, or real patient
+   encounters** exist anywhere in this repository or in any published static bundle.
+   Patient-level spatial coupling records (`C3`) are never shipped, and Gate `G4` sweeps
+   every text file in the published bundle against all `35,000` synthetic Synthea patient
+   records (`0` PII hits).
+
+2. **Analytical Demonstration Only — Not Real Facility Utilization or Clinical Advice:**
+   Clinic coordinates and names are curated from publicly licensed California HCAI / CDPH
+   Mainland Los Angeles County outpatient facility records and snapped to OpenStreetMap
+   roads for geospatial routing demonstration. Clinical utilization figures attributed to
+   each facility are entirely synthetic and do **not** represent actual clinic volumes,
+   capacity, quality, or official HCAI/CDPH reporting, nor do they constitute medical or
+   operational healthcare advice.
+
+3. **Utilization-Only Scope — Permanent Zero-Billing / Zero-RCM Exclusion:**
+   US healthcare billing and revenue-cycle management (RCM) datasets (`claims.csv`,
+   `claims_transactions.csv`, `payers.csv`, `payer_transitions.csv`, `patient_expenses.csv`)
+   and financial/billing fields (`claim`, `payer`, `copay`, `coinsurance`, `deductible`,
+   `reimbursement`, `billed_amount`, `allowed_amount`) are permanently excluded from all
+   pipeline stages, schemas, and frontend bundles.
+
+---
+
+## 2. Third-Party Software & Open-Data Attribution Ledger
+
+| Component / Dataset | Upstream Project / Publisher | Version / Pinned Reference | License / Terms |
+| :--- | :--- | :--- | :--- |
+| **Synthea** | The MITRE Corporation (`synthetichealth/synthea`) | `v4.0.0` (`synthea-with-dependencies.jar`) | Apache License 2.0 — https://github.com/synthetichealth/synthea/blob/master/LICENSE |
+| **CA HCAI / CDPH Licensed Health Facility Locations** | California Health & Human Services Open Data Portal (`data.chhs.ca.gov`) | Snapshot acquired `2026-12-06` (`health_facility_locations.csv`) | California Open Data / Public Data — https://data.chhs.ca.gov/ |
+| **US Census Bureau TIGER/Line LA County Boundary** | U.S. Census Bureau TIGERweb (`GEOID=06037`, Channel Islands stripped) | Snapshot acquired `2026-12-06` | U.S. Government Public Domain — https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html |
+| **OpenStreetMap & Geofabrik Southern California Extract** | OpenStreetMap Contributors / Geofabrik GmbH | `socal-261204.osm.pbf` (acquired `2026-12-06`) | Open Database License (`ODbL 1.0`), `© OpenStreetMap contributors` — https://www.openstreetmap.org/copyright |
+| **Protomaps / PMTiles** | Protomaps (`protomaps/PMTiles`, `build.protomaps.com`) | `pmtiles` JS `4.5.0`, CLI `1.31.2`, basemap build `20261206.pmtiles` | Software: BSD-3-Clause (https://github.com/protomaps/PMTiles/blob/main/LICENSE); Vector basemap data: `© OpenStreetMap contributors` (ODbL 1.0) |
+| **Valhalla Routing Engine** | Valhalla / `gis-ops/docker-valhalla` | `3.5.1` (`ghcr.io/gis-ops/docker-valhalla/valhalla`, `linux/arm64`) | MIT License — https://github.com/valhalla/valhalla/blob/master/COPYING |
+| **MapLibre GL JS** | MapLibre Organization (`maplibre/maplibre-gl-js`) | `6.21.0` | BSD-3-Clause — https://github.com/maplibre/maplibre-gl-js/blob/main/LICENSE.txt |
+| **DuckDB** | DuckDB Foundation (`duckdb/duckdb`) | `>=1.2.0,<2.0.0` (locked `1.5.6`) | MIT License — https://github.com/duckdb/duckdb/blob/main/LICENSE |
+
+Additional Python and Node build-time dependencies (Pydantic, Shapely, esbuild, TypeScript,
+Playwright, Ruff, basedpyright, import-linter, pytest) are pinned in `uv.lock` and
+`web/package-lock.json` under their respective open-source licenses.

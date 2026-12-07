@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Scratch-Free Offline Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and pinned Python
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install Python version from .python-version
+        run: uv python install
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "web/package-lock.json"
+
+      - name: Sync Python environment (locked)
+        run: uv sync --locked
+
+      - name: Install web dependencies (locked)
+        run: npm --prefix web ci
+
+      - name: Ruff lint (src, tests, scripts)
+        run: uv run --offline ruff check src tests scripts
+
+      - name: Ruff format check (src, tests, scripts)
+        run: uv run --offline ruff format --check src tests scripts
+
+      - name: basedpyright strict type check (src, tests, scripts)
+        run: uv run --offline basedpyright src tests scripts
+
+      - name: import-linter Layer 0-5 fence check
+        run: uv run --offline lint-imports
+
+      - name: TypeScript strict typecheck
+        run: npm --prefix web run typecheck
+
+      - name: Static web bundle build smoke check
+        run: npm --prefix web run build
+
+      - name: Gate G1 in-process manifest, web fence, and repo hygiene checks
+        run: |
+          uv run --offline python -c '
+          from pathlib import Path
+          from clinic_atlas.contracts.manifest import MilestoneId
+          from clinic_atlas.gates.g1 import (
+              CheckStatus,
+              check_input_lock_manifest,
+              check_repo_hygiene,
+              check_web_fence_and_typescript,
+          )
+
+          root = Path.cwd().resolve()
+          checks = [
+              check_input_lock_manifest(root, MilestoneId.M5),
+              check_web_fence_and_typescript(root, MilestoneId.M5),
+              check_repo_hygiene(root),
+          ]
+          failed = []
+          for res in checks:
+              print(f"[{res.status.value:4s}] {res.name:28s} {res.detail}")
+              if res.status != CheckStatus.PASS:
+                  failed.append(res.name)
+          if failed:
+              raise SystemExit(f"Gate G1 in-process checks failed: {failed}")
+          '
+
+      - name: Syntax check standalone scripts
+        run: uv run --offline python -m py_compile scripts/capture_showcase.py scripts/smoke_live_site.py
+
+      - name: Hermetic pytest suite (excluding 3 off-repo scratch-CSV tests)
+        run: |
+          uv run --offline pytest -v --no-header -k "not (test_repo_municipality_map_passes_against_official_synthea_and_m0_fixture or test_real_repo_g1_non_subprocess_checks_and_ts_m5_pass or test_pruned_os_walk_parity_and_concurrent_g1_canonical_order)"
