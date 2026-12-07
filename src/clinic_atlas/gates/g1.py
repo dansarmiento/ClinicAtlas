@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -54,6 +55,7 @@ _EXCLUDED_SCAN_DIRS: frozenset[str] = frozenset(
         ".pytest_cache",
         ".ruff_cache",
         ".mypy_cache",
+        ".import_linter_cache",
         "node_modules",
         "dist",
         "build",
@@ -330,16 +332,22 @@ def check_web_fence_and_typescript(repo_root: Path, milestone: MilestoneId) -> C
             detail="Missing required Layer 4 directory 'web/'.",
         )
 
-    all_web_files = sorted(
-        p
-        for p in web_dir.rglob("*")
-        if (
-            p.is_file()
-            and "node_modules" not in p.parts
-            and "dist" not in p.parts
-            and p.name not in _EXCLUDED_SCAN_FILES
+    all_web_files: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(web_dir, followlinks=False):
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if d not in {"node_modules", "dist"} and d not in _EXCLUDED_SCAN_DIRS
         )
-    )
+        cur_dir = Path(dirpath)
+        for fname in sorted(filenames):
+            if fname in _EXCLUDED_SCAN_FILES:
+                continue
+            candidate = cur_dir / fname
+            if candidate.is_symlink() or not candidate.is_file():
+                continue
+            all_web_files.append(candidate)
+    all_web_files.sort()
 
     py_files = [
         p.relative_to(repo_root).as_posix() for p in all_web_files if p.suffix.lower() == ".py"
@@ -436,18 +444,25 @@ def check_web_fence_and_typescript(repo_root: Path, milestone: MilestoneId) -> C
 
 def _iter_hygiene_files(repo_root: Path) -> list[Path]:
     files: list[Path] = []
-    for child in sorted(repo_root.rglob("*")):
-        if not child.is_file() or child.is_symlink():
-            continue
-        rel_parts = child.relative_to(repo_root).parts
-        if any(part in _EXCLUDED_SCAN_DIRS or part.endswith(".egg-info") for part in rel_parts):
-            continue
-        if child.name in _EXCLUDED_SCAN_FILES:
-            continue
-        if _is_binary_file(child):
-            continue
-        files.append(child)
+    for dirpath, dirnames, filenames in os.walk(repo_root, followlinks=False):
+        dirnames[:] = sorted(
+            d for d in dirnames if d not in _EXCLUDED_SCAN_DIRS and not d.endswith(".egg-info")
+        )
+        cur_dir = Path(dirpath)
+        for fname in sorted(filenames):
+            if fname in _EXCLUDED_SCAN_FILES or fname in _EXCLUDED_SCAN_DIRS:
+                continue
+            child = cur_dir / fname
+            if child.is_symlink() or not child.is_file():
+                continue
+            if _is_binary_file(child):
+                continue
+            files.append(child)
+    files.sort()
     return files
+
+
+iter_hygiene_files = _iter_hygiene_files
 
 
 def check_repo_hygiene(repo_root: Path) -> CheckResult:
@@ -494,23 +509,60 @@ def run_g1(
     """Execute all Gate G1 offline checks and return a structured G1Report."""
     overall_start = time.monotonic()
     root = _find_repo_root(repo_root)
-    results: list[CheckResult] = []
+    results_by_name: dict[str, CheckResult] = {}
+
+    def _run_ruff_pair() -> tuple[CheckResult, CheckResult]:
+        return (
+            run_tool_check("ruff_check", "ruff", ["check", "src", "tests"], cwd=root),
+            run_tool_check("ruff_format", "ruff", ["format", "--check", "src", "tests"], cwd=root),
+        )
+
+    def _run_in_process_checks() -> list[CheckResult]:
+        return [
+            check_input_lock_manifest(root, milestone),
+            check_municipality_map(root),
+            check_web_fence_and_typescript(root, milestone),
+            check_repo_hygiene(root),
+        ]
 
     if run_subprocess_tools:
-        tool_specs: list[tuple[str, str, list[str]]] = [
-            ("ruff_check", "ruff", ["check", "src", "tests"]),
-            ("ruff_format", "ruff", ["format", "--check", "src", "tests"]),
-            ("basedpyright", "basedpyright", []),
-            ("lint_imports", "lint-imports", []),
-            ("pytest", "pytest", ["-q"]),
-        ]
-        for check_name, tool_name, extra_args in tool_specs:
-            results.append(run_tool_check(check_name, tool_name, extra_args, cwd=root))
+        canonical_order = (
+            "ruff_check",
+            "ruff_format",
+            "basedpyright",
+            "lint_imports",
+            "pytest",
+            "input_lock_manifest",
+            "municipality_normalization",
+            "web_fence_and_ts_guard",
+            "repo_hygiene_scan",
+        )
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+            ruff_fut = executor.submit(_run_ruff_pair)
+            basedpyright_fut = executor.submit(
+                run_tool_check, "basedpyright", "basedpyright", [], root
+            )
+            lint_imports_fut = executor.submit(
+                run_tool_check, "lint_imports", "lint-imports", [], root
+            )
+            pytest_fut = executor.submit(run_tool_check, "pytest", "pytest", ["-q"], root)
+            in_proc_fut = executor.submit(_run_in_process_checks)
 
-    results.append(check_input_lock_manifest(root, milestone))
-    results.append(check_municipality_map(root))
-    results.append(check_web_fence_and_typescript(root, milestone))
-    results.append(check_repo_hygiene(root))
+            ruff_check_res, ruff_format_res = ruff_fut.result()
+            results_by_name[ruff_check_res.name] = ruff_check_res
+            results_by_name[ruff_format_res.name] = ruff_format_res
+            for single_res in (
+                basedpyright_fut.result(),
+                lint_imports_fut.result(),
+                pytest_fut.result(),
+            ):
+                results_by_name[single_res.name] = single_res
+            for in_proc_res in in_proc_fut.result():
+                results_by_name[in_proc_res.name] = in_proc_res
+
+        results = [results_by_name[name] for name in canonical_order]
+    else:
+        results = _run_in_process_checks()
 
     total_elapsed = time.monotonic() - overall_start
     budget_ok = total_elapsed <= G1_BUDGET_SECONDS

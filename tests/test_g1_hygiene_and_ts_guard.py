@@ -5,6 +5,8 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import pytest
+
 from clinic_atlas.contracts import MilestoneId
 from clinic_atlas.gates.g1 import (
     CheckResult,
@@ -12,6 +14,7 @@ from clinic_atlas.gates.g1 import (
     G1Report,
     check_repo_hygiene,
     check_web_fence_and_typescript,
+    iter_hygiene_files,
     run_g1,
     run_tool_check,
 )
@@ -52,8 +55,8 @@ def _install_fake_tsc(repo: Path, *, exit_code: int) -> None:
     tsc_bin.chmod(0o755)
 
 
-def test_real_repo_g1_non_subprocess_checks_and_ts_m4_pass() -> None:
-    report = run_g1(repo_root=_REPO_ROOT, milestone=MilestoneId.M4, run_subprocess_tools=False)
+def test_real_repo_g1_non_subprocess_checks_and_ts_m5_pass() -> None:
+    report = run_g1(repo_root=_REPO_ROOT, milestone=MilestoneId.M5, run_subprocess_tools=False)
     assert report.passed
     by_name = {res.name: res for res in report.results}
     assert by_name["input_lock_manifest"].status == CheckStatus.PASS
@@ -61,6 +64,80 @@ def test_real_repo_g1_non_subprocess_checks_and_ts_m4_pass() -> None:
     assert by_name["web_fence_and_ts_guard"].status == CheckStatus.PASS
     assert by_name["repo_hygiene_scan"].status == CheckStatus.PASS
     assert by_name["g1_runtime_budget"].status == CheckStatus.PASS
+
+
+def test_pruned_os_walk_parity_and_concurrent_g1_canonical_order(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    repo = _copy_minimal_repo(tmp_path)
+    (repo / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    (repo / ".git").write_text("gitdir: /" + "Us" + "ers/dev/repo/.git/wt\n", encoding="utf-8")
+    (repo / ".venv" / "lib" / "site.py").parent.mkdir(parents=True)
+    (repo / ".venv" / "lib" / "site.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "web" / "node_modules" / "pkg").mkdir(parents=True)
+    (repo / "web" / "node_modules" / "pkg" / "index.js").write_text(
+        "export {};\n", encoding="utf-8"
+    )
+    (repo / ".import_linter_cache" / "cache.json").parent.mkdir(parents=True)
+    (repo / ".import_linter_cache" / "cache.json").write_text(
+        '"/' + "Us" + 'ers/dev/cache"\n', encoding="utf-8"
+    )
+    (repo / "src" / "clinic_atlas" / "mod.py").write_text("VALUE = 1\n", encoding="utf-8")
+
+    # Exact parity against reference unpruned rglob filter
+    excluded = {
+        ".git",
+        ".venv",
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        ".import_linter_cache",
+        "node_modules",
+        "dist",
+        "build",
+    }
+    expected = sorted(
+        p
+        for p in repo.rglob("*")
+        if p.is_file()
+        and not p.is_symlink()
+        and p.name != ".DS_Store"
+        and not any(
+            part in excluded or part.endswith(".egg-info") for part in p.relative_to(repo).parts
+        )
+    )
+    assert iter_hygiene_files(repo) == expected
+    assert (repo / ".gitignore") in expected
+    assert (repo / ".import_linter_cache" / "cache.json") not in expected
+    assert check_repo_hygiene(repo).status == CheckStatus.PASS
+
+    # Concurrent run_g1 preserves exact canonical result order
+    def _fake_tool_check(
+        name: str,
+        tool_name: str,
+        extra_args: list[str],
+        cwd: Path,
+    ) -> CheckResult:
+        _ = (tool_name, extra_args, cwd)
+        return CheckResult(name=name, status=CheckStatus.PASS, elapsed_seconds=0.01, detail="ok")
+
+    monkeypatch.setattr("clinic_atlas.gates.g1.run_tool_check", _fake_tool_check)
+    rep = run_g1(repo_root=repo, milestone=MilestoneId.M0, run_subprocess_tools=True)
+    assert [r.name for r in rep.results] == [
+        "ruff_check",
+        "ruff_format",
+        "basedpyright",
+        "lint_imports",
+        "pytest",
+        "input_lock_manifest",
+        "municipality_normalization",
+        "web_fence_and_ts_guard",
+        "repo_hygiene_scan",
+        "g1_runtime_budget",
+    ]
+    assert rep.passed
 
 
 def test_web_fence_unconditionally_enforces_pre_m4_freeze_and_m4_tsc_and_w3c_exact_match(

@@ -7,6 +7,7 @@ import contextlib
 import json
 import mimetypes
 import re
+import sys
 import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
@@ -179,6 +180,22 @@ def _is_binary_file(path: Path) -> bool:
         return True
 
 
+def mask_c6b_polyline_values(rel: str, text: str) -> str:
+    """Mask opaque ASCII-63..126 encoded peer_polylines values in data/c6b/*.json for word scans."""
+    if not (rel.startswith("data/c6b/") and rel.endswith(".json")):
+        return text
+    parsed: object = json.loads(text)
+    if not isinstance(parsed, dict):
+        return text
+    obj = cast("dict[str, object]", parsed)
+    raw_polylines = obj.get("peer_polylines")
+    if not isinstance(raw_polylines, dict):
+        return text
+    masked = dict(obj)
+    masked["peer_polylines"] = {str(k): "" for k in cast("dict[object, object]", raw_polylines)}
+    return json.dumps(masked)
+
+
 def audit_static_bundle(bundle_dir: Path, cohort: CohortMode) -> BundleAuditSummary:
     """Validate SI ceilings, zero external runtime URLs, zero home/file leaks, zero billing."""
     if not bundle_dir.is_dir():
@@ -255,7 +272,7 @@ def audit_static_bundle(bundle_dir: Path, cohort: CohortMode) -> BundleAuditSumm
             if url not in allowed_urls:
                 raise ValueError(f"Disallowed external URL '{url}' in assembled bundle file: {rel}")
 
-        billing_hit = _BILLING_TOKEN_RE.search(text)
+        billing_hit = _BILLING_TOKEN_RE.search(mask_c6b_polyline_values(rel, text))
         if billing_hit is not None:
             raise ValueError(
                 f"Forbidden billing/RCM token '{billing_hit.group(0)}' in bundle file: {rel}"
@@ -326,6 +343,19 @@ def _parse_single_byte_range(header_val: str, file_size: int) -> tuple[int, int]
     return start, min(end, file_size - 1)
 
 
+class _QuietThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that suppresses benign client keep-alive socket resets."""
+
+    def handle_error(
+        self,
+        request: Any,
+        client_address: Any,
+    ) -> None:
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            return
+        super().handle_error(request, client_address)
+
+
 class RangeStaticBundleServer:
     """Localhost RFC 7233 HTTP 206 static server mounted at both / and /ClinicAtlas/."""
 
@@ -355,6 +385,14 @@ class RangeStaticBundleServer:
 
         class _Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+
+            def handle(self) -> None:
+                with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                    super().handle()
+
+            def end_headers(self) -> None:
+                with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                    super().end_headers()
 
             def log_message(self, format: str, *args: object) -> None:
                 return
@@ -485,7 +523,7 @@ class RangeStaticBundleServer:
         return _Handler
 
     def start(self) -> int:
-        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), self.build_handler_class())
+        self._httpd = _QuietThreadingHTTPServer(("127.0.0.1", 0), self.build_handler_class())
         self.port = int(self._httpd.server_address[1])
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
         self._thread.start()
@@ -603,36 +641,48 @@ def _choose_golden_clinics(
     c6a: PeerMatrixPack,
 ) -> tuple[str, str, str, ClinicDashboardShard, ClinicDashboardShard]:
     """Select 2 distinct golden clinics (preferring 0 direct imaging for Clinic A) and top peer."""
-    c5_by_id: dict[str, ClinicDashboardShard] = {}
-    for feat in c4.features:
-        cid = feat.properties.clinic_id
-        c5_path = bundle_dir / "data" / "c5" / f"{cid}.json"
-        c5_by_id[cid] = ClinicDashboardShard.model_validate(
-            json.loads(c5_path.read_text(encoding="utf-8"))
-        )
+    ordered_features = sorted(c4.features, key=lambda feat: feat.properties.clinic_id)
+    loaded_c5: dict[str, ClinicDashboardShard] = {}
 
-    clinic_a_id = next(
-        (
-            cid
-            for cid, shard in c5_by_id.items()
-            if shard.headline_kpis.direct_clinic_imaging_24m == 0
-        ),
-        c4.features[0].properties.clinic_id,
-    )
-    shard_a = c5_by_id[clinic_a_id]
+    def _load_c5(cid: str) -> ClinicDashboardShard:
+        shard = loaded_c5.get(cid)
+        if shard is None:
+            c5_path = bundle_dir / "data" / "c5" / f"{cid}.json"
+            shard = ClinicDashboardShard.model_validate(
+                json.loads(c5_path.read_text(encoding="utf-8"))
+            )
+            loaded_c5[cid] = shard
+        return shard
+
+    clinic_a_id: str | None = None
+    shard_a: ClinicDashboardShard | None = None
+    for feat in ordered_features:
+        cid = feat.properties.clinic_id
+        shard = _load_c5(cid)
+        if shard.headline_kpis.direct_clinic_imaging_24m == 0:
+            clinic_a_id = cid
+            shard_a = shard
+            break
+    if clinic_a_id is None or shard_a is None:
+        clinic_a_id = ordered_features[0].properties.clinic_id
+        shard_a = _load_c5(clinic_a_id)
+
     peer_x_id = shard_a.nearest_15_peers[0].peer_clinic_id
 
     clinic_b_id = next(
         (
             feat.properties.clinic_id
-            for feat in c4.features
+            for feat in ordered_features
             if feat.properties.clinic_id not in {clinic_a_id, peer_x_id}
             and feat.properties.city != shard_a.clinic_metadata.city
         ),
-        c4.features[1].properties.clinic_id,
+        next(
+            feat.properties.clinic_id
+            for feat in ordered_features
+            if feat.properties.clinic_id not in {clinic_a_id, peer_x_id}
+        ),
     )
-    shard_b = c5_by_id[clinic_b_id]
-    # Touch c6a to keep helper signature consistent for callers.
+    shard_b = _load_c5(clinic_b_id)
     assert clinic_a_id in c6a.clinic_id_index_order
     return clinic_a_id, peer_x_id, clinic_b_id, shard_a, shard_b
 
@@ -681,6 +731,11 @@ def _check_boot_urls(
         f"206_pmtiles={len(pmtiles_206)}, c4=200, glyphs={glyph_ok}, sprites={sprite_ok}, "
         "0_lazy_leaks"
     )
+
+
+attach_strict_offline_guards = _attach_strict_offline_guards
+check_boot_urls = _check_boot_urls
+wait_for_map_boot = _wait_for_map_boot
 
 
 def run_g3(
@@ -805,29 +860,52 @@ def run_g3(
                         raise AssertionError("Legend did not update across all 5 C4 metrics.")
                     metric_select.select_option("proc_count_24m")
 
-                    # Uncluster via real UI zoom-in clicks and verify S0 hover tooltip
+                    # Uncluster via real UI zoom-in clicks and verify S0 hover tooltip in viewport
                     zoom_in_btn = page.locator(".maplibregl-ctrl-zoom-in")
                     for _ in range(4):
                         zoom_in_btn.click()
-                    page.wait_for_timeout(200)
-                    pt = cast(
-                        "dict[str, float] | None",
+                    page.wait_for_timeout(250)
+                    hover_pick = cast(
+                        "dict[str, object] | None",
                         page.evaluate(
-                            "(cid) => window.__clinicAtlasDebug.projectClinic(cid)",
-                            clinic_a,
+                            """(ids) => {
+                                const dbg = window.__clinicAtlasDebug;
+                                if (!dbg) return null;
+                                let best = null;
+                                let bestDist = Infinity;
+                                for (const cid of ids) {
+                                    const pt = dbg.projectClinic(cid);
+                                    if (!pt) continue;
+                                    if (pt.x < 80 || pt.x > 1200 || pt.y < 140 || pt.y > 760) {
+                                        continue;
+                                    }
+                                    const d = Math.hypot(pt.x - 640, pt.y - 420);
+                                    if (d < bestDist) {
+                                        bestDist = d;
+                                        best = { clinic_id: cid, x: pt.x, y: pt.y };
+                                    }
+                                }
+                                return best;
+                            }""",
+                            [feat.properties.clinic_id for feat in c4.features],
                         ),
                     )
-                    if pt is None:
+                    if hover_pick is None:
                         raise AssertionError(
-                            f"Could not project clinic {clinic_a} for hover check."
+                            "Zero unclustered clinics landed inside padded viewport after 4x zoom."
                         )
-                    page.mouse.move(pt["x"], pt["y"])
+                    hover_cid = str(hover_pick["clinic_id"])
+                    hover_x = float(cast("float | int", hover_pick["x"]))
+                    hover_y = float(cast("float | int", hover_pick["y"]))
+                    page.mouse.move(hover_x, hover_y)
                     page.locator('[data-testid="map-tooltip"]').wait_for(
                         state="visible", timeout=3000
                     )
                     tip_text = page.locator('[data-testid="map-tooltip"]').inner_text()
-                    if clinic_a not in tip_text:
-                        raise AssertionError(f"S0 tooltip missing clinic_id {clinic_a}: {tip_text}")
+                    if hover_cid not in tip_text:
+                        raise AssertionError(
+                            f"S0 tooltip missing clinic_id {hover_cid}: {tip_text}"
+                        )
 
                     # Municipality filter (derived dynamically from C4 casing)
                     cities_sorted = sorted({feat.properties.city for feat in c4.features})
@@ -1050,45 +1128,95 @@ def run_g3(
                             f"Forbidden billing/RCM token in S2 DOM: {s2_billing_hit.group(0)}"
                         )
 
-                    # Matrix-only fallback via zero-mutation in-memory route transform on page2
-                    page2 = context.new_page()
-                    tel2 = _attach_strict_offline_guards(context, page2, origin_prefix)
+                    if cohort == "prod":
+                        top_peer_ids = {p.peer_clinic_id for p in shard_a.nearest_15_peers}
+                        matrix_peer = next(
+                            cid
+                            for cid in c6a.clinic_id_index_order
+                            if cid != clinic_a and cid not in top_peer_ids
+                        )
+                        idx_m = c6a.clinic_id_index_order.index(matrix_peer)
+                        sec_am = c6a.duration_seconds_matrix[idx_a * n_clinics + idx_m]
+                        tenths_am = c6a.distance_tenths_mile_matrix[idx_a * n_clinics + idx_m]
+                        expected_matrix_badge = f"{tenths_am / 10:.1f} mi · {sec_am / 60:.1f} min"
 
-                    def _strip_peer_route(route: Route) -> None:
-                        resp = route.fetch()
-                        payload = json.loads(resp.text())
-                        payload.get("peer_polylines", {}).pop(peer_x, None)
-                        route.fulfill(
-                            status=200,
-                            content_type="application/json",
-                            body=json.dumps(payload),
+                        page.locator('[data-testid="compare-any-select"]').select_option(
+                            matrix_peer
+                        )
+                        page.wait_for_selector(
+                            "#clinic-atlas-app"
+                            '[data-ui-state="S2"][data-route-mode="matrix_only"]'
+                            f'[data-peer-clinic="{matrix_peer}"]',
+                            timeout=5000,
+                        )
+                        fallback_mode = page.locator(
+                            '[data-testid="pairwise-route-mode"]'
+                        ).inner_text()
+                        if "Matrix-Only" not in fallback_mode:
+                            raise AssertionError(
+                                f"Expected Matrix-Only banner, got '{fallback_mode}'"
+                            )
+                        fallback_badge = page.locator(
+                            '[data-testid="route-midpoint-badge"]'
+                        ).inner_text()
+                        if fallback_badge != expected_matrix_badge:
+                            raise AssertionError(
+                                f"Matrix-only badge mismatch: '{fallback_badge}' vs "
+                                f"'{expected_matrix_badge}'"
+                            )
+                        telemetry.assert_clean("S2-native-matrix-only")
+                        matrix_detail = (
+                            f"C6b polyline ({expected_badge}) + "
+                            f"native non-top-15 matrix_only ({matrix_peer}) verified"
+                        )
+                    else:
+                        # Matrix-only fallback via zero-mutation in-memory route transform on page2
+                        page2 = context.new_page()
+                        tel2 = _attach_strict_offline_guards(context, page2, origin_prefix)
+
+                        def _strip_peer_route(route: Route) -> None:
+                            resp = route.fetch()
+                            payload = json.loads(resp.text())
+                            payload.get("peer_polylines", {}).pop(peer_x, None)
+                            route.fulfill(
+                                status=200,
+                                content_type="application/json",
+                                body=json.dumps(payload),
+                            )
+
+                        page2.route(f"**/data/c6b/{clinic_a}.json", _strip_peer_route)
+                        page2.goto(root_url, wait_until="networkidle")
+                        _wait_for_map_boot(page2)
+                        _select_clinic_via_search(page2, clinic_a)
+                        page2.locator('[data-testid="compare-any-select"]').select_option(peer_x)
+                        page2.wait_for_selector(
+                            "#clinic-atlas-app"
+                            '[data-ui-state="S2"][data-route-mode="matrix_only"]'
+                            f'[data-peer-clinic="{peer_x}"]',
+                            timeout=5000,
+                        )
+                        fallback_mode = page2.locator(
+                            '[data-testid="pairwise-route-mode"]'
+                        ).inner_text()
+                        if "Matrix-Only" not in fallback_mode:
+                            raise AssertionError(
+                                f"Expected Matrix-Only banner, got '{fallback_mode}'"
+                            )
+                        fallback_badge = page2.locator(
+                            '[data-testid="route-midpoint-badge"]'
+                        ).inner_text()
+                        if fallback_badge != expected_badge:
+                            raise AssertionError(
+                                f"Matrix-only badge mismatch: '{fallback_badge}' vs "
+                                f"'{expected_badge}'"
+                            )
+                        tel2.assert_clean("S2-matrix-only")
+                        page2.close()
+                        matrix_detail = (
+                            f"C6b polyline ({expected_badge}) + "
+                            "zero-mutation matrix_only fallback verified"
                         )
 
-                    page2.route(f"**/data/c6b/{clinic_a}.json", _strip_peer_route)
-                    page2.goto(root_url, wait_until="networkidle")
-                    _wait_for_map_boot(page2)
-                    _select_clinic_via_search(page2, clinic_a)
-                    page2.locator('[data-testid="compare-any-select"]').select_option(peer_x)
-                    page2.wait_for_selector(
-                        "#clinic-atlas-app"
-                        '[data-ui-state="S2"][data-route-mode="matrix_only"]'
-                        f'[data-peer-clinic="{peer_x}"]',
-                        timeout=5000,
-                    )
-                    fallback_mode = page2.locator(
-                        '[data-testid="pairwise-route-mode"]'
-                    ).inner_text()
-                    if "Matrix-Only" not in fallback_mode:
-                        raise AssertionError(f"Expected Matrix-Only banner, got '{fallback_mode}'")
-                    fallback_badge = page2.locator(
-                        '[data-testid="route-midpoint-badge"]'
-                    ).inner_text()
-                    if fallback_badge != expected_badge:
-                        raise AssertionError(
-                            f"Matrix-only badge mismatch: '{fallback_badge}' vs '{expected_badge}'"
-                        )
-                    tel2.assert_clean("S2-matrix-only")
-                    page2.close()
                     telemetry.assert_clean("S2")
 
                     results.append(
@@ -1096,10 +1224,7 @@ def run_g3(
                             name="s2_polyline_and_matrix_only_fallback",
                             status=G3CheckStatus.PASS,
                             elapsed_seconds=time.monotonic() - t_s2,
-                            detail=(
-                                f"C6b polyline ({expected_badge}) + "
-                                "zero-mutation matrix_only fallback verified"
-                            ),
+                            detail=matrix_detail,
                         )
                     )
                 except Exception as exc:

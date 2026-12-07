@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import zipfile
 from collections.abc import Mapping, Sequence
@@ -11,17 +12,21 @@ import duckdb
 import pytest
 from tests.conftest import make_clinic_registry
 
-from clinic_atlas.contracts import haversine_miles
-from clinic_atlas.coupling.config import MATRIX_MAX_BLOCK, CouplingSnapError
+from clinic_atlas.contracts import haversine_meters, haversine_miles
+from clinic_atlas.coupling.config import MATRIX_MAX_BLOCK, CouplingRoutingError, CouplingSnapError
 from clinic_atlas.coupling.stage3a import (
     MainlandZipCatalog,
+    StagedPatient,
+    evaluate_top_candidates,
     load_mainland_zip_catalog,
     normalize_city_key,
     normalize_zip5,
     parse_mainland_zip_catalog_rows,
+    resolve_clinic_routing_coords,
     run_stage3a,
     select_best_residential_edge,
 )
+from clinic_atlas.coupling.valhalla_client import HttpCouplingValhallaClient
 from clinic_atlas.spatial.tiger import MainlandLaPolygon, load_mainland_la_polygon
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -455,3 +460,392 @@ def test_stage3a_promotes_unreachable_primary_snap_to_zip_fallback(
     assert res.telemetry.total_patients == 16
     assert res.telemetry.primary_snapped_count == 15
     assert res.telemetry.zip_fallback_count == 1
+
+
+def test_keepalive_reconnect_spatial_presort_and_442_batch_split(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    mainland_tiger: MainlandLaPolygon,
+) -> None:
+    # 1. Thread-local keep-alive reconnect on transient RemoteDisconnected + close()
+    created_conns: list[object] = []
+
+    class _FakeResp:
+        def __init__(self, body: bytes) -> None:
+            self._body = body
+            self.status = 200
+            self.will_close = False
+
+        def read(self) -> bytes:
+            return self._body
+
+    class _FakeConn:
+        def __init__(self, idx: int) -> None:
+            self.idx = idx
+            self.closed = False
+            self.calls = 0
+
+        def request(
+            self,
+            method: str,
+            path: str,
+            body: bytes | None = None,
+            headers: Mapping[str, str] | None = None,
+        ) -> None:
+            _ = (method, path, body, headers)
+            self.calls += 1
+
+        def getresponse(self) -> _FakeResp:
+            if self.idx == 0 and self.calls == 2:
+                raise http.client.RemoteDisconnected("stale keep-alive")
+            return _FakeResp(b'{"version":"3.5.1"}')
+
+        def close(self) -> None:
+            self.closed = True
+
+    def _fake_http_conn(*_args: object, **_kwargs: object) -> _FakeConn:
+        conn = _FakeConn(len(created_conns))
+        created_conns.append(conn)
+        return conn
+
+    monkeypatch.setattr(
+        "clinic_atlas.coupling.valhalla_client.http.client.HTTPConnection", _fake_http_conn
+    )
+    client = HttpCouplingValhallaClient()
+    assert client.check_status() == {"version": "3.5.1"}
+    assert client.check_status() == {"version": "3.5.1"}
+    assert len(created_conns) == 2
+    client.close()
+    assert all(getattr(c, "closed", False) for c in created_conns)
+
+    # 2. Multi-patient HTTP 400 error-442 split retry + spatial pre-sort
+    registry = make_clinic_registry("mini")
+    jar_path = tmp_path / "synthea.jar"
+    _write_fake_jar(jar_path)
+    zip_catalog = load_mainland_zip_catalog(jar_path, mainland_tiger)
+
+    rows = [
+        (
+            f"PAT-{idx:04d}",
+            None,
+            "90012",
+            round(registry.clinics[idx % 15].snapped_lat + 0.0002 + idx * 0.00001, 6),
+            round(registry.clinics[idx % 15].snapped_lon + 0.0002, 6),
+            "Los Angeles",
+        )
+        for idx in range(20)
+    ]
+    db_path = tmp_path / "split442.duckdb"
+    _write_synthetic_patients_db(db_path, rows)
+
+    class _Batch442Client(_FakeStage3AValhallaClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self._bad_coord: tuple[float, float] | None = None
+
+        def sources_to_targets(
+            self,
+            sources: Sequence[tuple[float, float]],
+            targets: Sequence[tuple[float, float]],
+        ) -> list[list[dict[str, object]]]:
+            if self._bad_coord is None:
+                self._bad_coord = sources[0]
+            if self._bad_coord in sources:
+                raise CouplingRoutingError(
+                    'Valhalla POST /sources_to_targets returned HTTP 400: {"error_code":442}'
+                )
+            return super().sources_to_targets(sources, targets)
+
+    res = run_stage3a(db_path, registry, mainland_tiger, zip_catalog, _Batch442Client())
+    assert res.telemetry.total_patients == 20
+    assert res.telemetry.primary_snapped_count == 19
+    assert res.telemetry.zip_fallback_count == 1
+    assert [r.patient_id for r in res.coupling_table.rows] == sorted(
+        r.patient_id for r in res.coupling_table.rows
+    )
+
+    # 3. Spatial pre-sort activates only when len(clinics) > MATRIX_MAX_BLOCK (e.g. prod),
+    # packing 30 3-region interleaved patients into <=3 batches (vs ~15 un-presorted),
+    # while <=25 preserves canonical patient_id batching.
+    prod_clinics = list(make_clinic_registry("prod").clinics)
+    lat_sorted = sorted(prod_clinics, key=lambda c: c.snapped_lat)
+    south_clinic = lat_sorted[0]
+    central_clinic = lat_sorted[len(lat_sorted) // 2]
+    north_clinic = lat_sorted[-1]
+    anchors = (south_clinic, central_clinic, north_clinic)
+
+    interleaved_pats = [
+        StagedPatient(
+            patient_id=f"PAT-{idx:04d}",
+            zip5="90012",
+            batch_city="Los Angeles",
+            raw_lat=anchors[idx % 3].snapped_lat,
+            raw_lon=anchors[idx % 3].snapped_lon,
+        )
+        for idx in range(30)
+    ]
+    snapped_map = {p.patient_id: (p.raw_lat, p.raw_lon) for p in interleaved_pats}
+
+    presort_client = _FakeStage3AValhallaClient()
+    _, routes_prod, _, _ = evaluate_top_candidates(
+        interleaved_pats, snapped_map, prod_clinics, presort_client
+    )
+    assert set(routes_prod) == {p.patient_id for p in interleaved_pats}
+    assert len(presort_client.matrix_calls) <= 3
+
+    subset_25 = list(dict.fromkeys([*anchors, *lat_sorted[:25]]))[:MATRIX_MAX_BLOCK]
+    mini_order_client = _FakeStage3AValhallaClient()
+    _, routes_25, _, _ = evaluate_top_candidates(
+        interleaved_pats, snapped_map, subset_25, mini_order_client
+    )
+    assert set(routes_25) == {p.patient_id for p in interleaved_pats}
+    assert [src_cnt for src_cnt, _ in mini_order_client.matrix_calls] == [25, 5]
+
+
+def test_stage3a_cascades_unreachable_zip_fallback_to_alt_city_zip_then_clinic_and_fails_closed(
+    tmp_path: Path,
+    mainland_tiger: MainlandLaPolygon,
+) -> None:
+    registry = make_clinic_registry("mini")
+    jar_path = tmp_path / "synthea_multi_la.jar"
+    csv_body = (
+        ",USPS,ST,NAME,ZCTA5,LAT,LON\n"
+        "0,California,CA,Los Angeles,90021,34.029036,-118.237870\n"
+        "1,California,CA,Los Angeles,90013,34.045380,-118.240474\n"
+        "2,California,CA,Pasadena,91101,34.147800,-118.144500\n"
+    )
+    with zipfile.ZipFile(jar_path, "w") as zf:
+        zf.writestr("geography/zipcodes.csv", csv_body)
+    zip_catalog = load_mainland_zip_catalog(jar_path, mainland_tiger)
+
+    # 16 patients: PAT-0000 sits offshore (fallback to 90021 -> unreachable -> alt LA zip 90013);
+    # PAT-0001 sits offshore in Long Beach (no alternate LB zip -> fallback to nearest city clinic).
+    rows = [
+        ("PAT-0000", None, "90021", 33.900000, -118.700000, "Los Angeles"),
+        ("PAT-0001", None, "90802", 33.900000, -118.700000, "Long Beach"),
+    ] + [
+        (
+            f"PAT-{idx:04d}",
+            None,
+            "90012",
+            round(registry.clinics[idx % 15].snapped_lat + 0.0003, 6),
+            round(registry.clinics[idx % 15].snapped_lon + 0.0003, 6),
+            "Los Angeles",
+        )
+        for idx in range(2, 16)
+    ]
+    db_path = tmp_path / "cascade.duckdb"
+    _write_synthetic_patients_db(db_path, rows)
+
+    class _CascadeClient(_FakeStage3AValhallaClient):
+        def sources_to_targets(
+            self,
+            sources: Sequence[tuple[float, float]],
+            targets: Sequence[tuple[float, float]],
+        ) -> list[list[dict[str, object]]]:
+            # Locate shifts ZIP 90021 by (+0.0001, +0.0001); fail it with 442.
+            bad_zip_pt = (34.029136, -118.237770)
+            if bad_zip_pt in sources:
+                raise CouplingRoutingError(
+                    'Valhalla POST /sources_to_targets returned HTTP 400: {"error_code":442}'
+                )
+            # Also make Long Beach clinic anchor fail on 442 only in AllDead variant below.
+            return super().sources_to_targets(sources, targets)
+
+    res = run_stage3a(db_path, registry, mainland_tiger, zip_catalog, _CascadeClient())
+    assert res.telemetry.total_patients == 16
+    assert (
+        res.telemetry.primary_snapped_count
+        + res.telemetry.zip_fallback_count
+        + res.telemetry.city_fallback_count
+    ) == 16
+    assert res.telemetry.city_fallback_count == 2
+    by_pid = {r.patient_id: r for r in res.coupling_table.rows}
+    assert by_pid["PAT-0000"].snapped_home_lat == 34.04548
+    assert by_pid["PAT-0000"].snapped_home_lon == -118.240374
+
+    # Even clinic anchor unreachable must still fail closed with CouplingRoutingError.
+    class _UnreachableClinicClient(_CascadeClient):
+        def sources_to_targets(
+            self,
+            sources: Sequence[tuple[float, float]],
+            targets: Sequence[tuple[float, float]],
+        ) -> list[list[dict[str, object]]]:
+            if len(sources) == 1 and any(
+                haversine_meters(sources[0][0], sources[0][1], c.snapped_lat, c.snapped_lon) < 50.0
+                for c in registry.clinics
+            ):
+                raise CouplingRoutingError(
+                    'Valhalla POST /sources_to_targets returned HTTP 400: {"error_code":442}'
+                )
+            return super().sources_to_targets(sources, targets)
+
+    lb_only_db = tmp_path / "lb_fail.duckdb"
+    _write_synthetic_patients_db(
+        lb_only_db,
+        [("PAT-FAIL", None, "90802", 33.900000, -118.700000, "Long Beach")],
+    )
+    with pytest.raises(CouplingRoutingError, match="442"):
+        run_stage3a(
+            lb_only_db,
+            registry,
+            mainland_tiger,
+            zip_catalog,
+            _UnreachableClinicClient(),
+        )
+
+
+def test_resolve_clinic_routing_coords_prefers_road_and_fails_closed(
+    mainland_tiger: MainlandLaPolygon,
+) -> None:
+    registry = make_clinic_registry("mini")
+    bad_clinic = registry.clinics[3]
+    bad_coord = (bad_clinic.snapped_lat, bad_clinic.snapped_lon)
+    service_ok = (round(bad_clinic.snapped_lat + 0.0001, 6), round(bad_clinic.snapped_lon, 6))
+    public_road = (round(bad_clinic.snapped_lat + 0.00025, 6), round(bad_clinic.snapped_lon, 6))
+
+    class _ServiceClinicValhallaClient(_FakeStage3AValhallaClient):
+        def __init__(self, *, allow_fallback: bool = True) -> None:
+            super().__init__()
+            self._allow_fallback = allow_fallback
+
+        def locate_batch(
+            self, locations: Sequence[Mapping[str, object]]
+        ) -> list[dict[str, object]]:
+            if not self._allow_fallback:
+                return [{"edges": []} for _ in locations]
+            return [
+                {
+                    "edges": [
+                        {
+                            "correlated_lat": service_ok[0],
+                            "correlated_lon": service_ok[1],
+                            "edge": {
+                                "access": {"car": True},
+                                "classification": {
+                                    "classification": "service_other",
+                                    "use": "service_road",
+                                    "link": False,
+                                },
+                            },
+                        },
+                        {
+                            "correlated_lat": public_road[0],
+                            "correlated_lon": public_road[1],
+                            "edge": {
+                                "access": {"car": True},
+                                "classification": {
+                                    "classification": "residential",
+                                    "use": "road",
+                                    "link": False,
+                                },
+                            },
+                        },
+                    ]
+                }
+                for _ in locations
+            ]
+
+        def sources_to_targets(
+            self,
+            sources: Sequence[tuple[float, float]],
+            targets: Sequence[tuple[float, float]],
+        ) -> list[list[dict[str, object]]]:
+            if bad_coord in targets:
+                return [
+                    [
+                        {"time": None, "distance": None}
+                        if t == bad_coord
+                        else {"time": 120.0, "distance": 1.0}
+                        for t in targets
+                    ]
+                    for _ in sources
+                ]
+            if bad_coord in sources:
+                raise CouplingRoutingError(
+                    'Valhalla POST /sources_to_targets returned HTTP 400: {"error_code":442}'
+                )
+            return super().sources_to_targets(sources, targets)
+
+    resolved = resolve_clinic_routing_coords(
+        registry, mainland_tiger, _ServiceClinicValhallaClient(allow_fallback=True)
+    )
+    assert resolved[bad_clinic.clinic_id] == public_road
+    for clinic in registry.clinics:
+        if clinic.clinic_id != bad_clinic.clinic_id:
+            assert resolved[clinic.clinic_id] == (clinic.snapped_lat, clinic.snapped_lon)
+
+    with pytest.raises(CouplingRoutingError, match="no bidirectional-reachable public road"):
+        resolve_clinic_routing_coords(
+            registry, mainland_tiger, _ServiceClinicValhallaClient(allow_fallback=False)
+        )
+
+
+def test_stage3a_normalizes_out_of_socal_homonym_raw_home_preserving_telemetry(
+    tmp_path: Path,
+    mainland_tiger: MainlandLaPolygon,
+) -> None:
+    registry = make_clinic_registry("mini")
+    jar_path = tmp_path / "synthea_burbank.jar"
+    csv_body = (
+        ",USPS,ST,NAME,ZCTA5,LAT,LON\n"
+        "0,California,CA,Los Angeles,90012,34.061500,-118.238500\n"
+        "1,California,CA,Burbank,91502,34.176817,-118.309323\n"
+    )
+    with zipfile.ZipFile(jar_path, "w") as zf:
+        zf.writestr("geography/zipcodes.csv", csv_body)
+    zip_catalog = load_mainland_zip_catalog(jar_path, mainland_tiger)
+
+    rows = [
+        ("PAT-HOMONYM", None, "91502", 37.311130, -121.956434, "Burbank"),
+    ] + [
+        (
+            f"PAT-{idx:04d}",
+            None,
+            "90012",
+            round(registry.clinics[idx % 15].snapped_lat + 0.0003, 6),
+            round(registry.clinics[idx % 15].snapped_lon + 0.0003, 6),
+            "Los Angeles",
+        )
+        for idx in range(1, 16)
+    ]
+    db_path = tmp_path / "homonym.duckdb"
+    _write_synthetic_patients_db(db_path, rows)
+
+    res = run_stage3a(db_path, registry, mainland_tiger, zip_catalog, _FakeStage3AValhallaClient())
+    assert res.telemetry.total_patients == 16
+    assert res.telemetry.raw_outside_guard_ring_count == 1
+    homonym_row = next(r for r in res.coupling_table.rows if r.patient_id == "PAT-HOMONYM")
+    assert homonym_row.raw_home_lat == 34.176817
+    assert homonym_row.raw_home_lon == -118.309323
+    assert mainland_tiger.contains_point(homonym_row.snapped_home_lat, homonym_row.snapped_home_lon)
+
+
+def test_stage3a_fails_closed_on_channel_islands_raw_home(
+    tmp_path: Path,
+    mainland_tiger: MainlandLaPolygon,
+) -> None:
+    registry = make_clinic_registry("mini")
+    jar_path = tmp_path / "synthea_islands.jar"
+    csv_body = (
+        ",USPS,ST,NAME,ZCTA5,LAT,LON\n0,California,CA,Los Angeles,90012,34.061500,-118.238500\n"
+    )
+    with zipfile.ZipFile(jar_path, "w") as zf:
+        zf.writestr("geography/zipcodes.csv", csv_body)
+    zip_catalog = load_mainland_zip_catalog(jar_path, mainland_tiger)
+
+    island_cases = (
+        ("catalina_interior", 33.342800, -118.328200, "Santa Catalina"),
+        ("catalina_north_edge", 33.500000, -118.450000, "Santa Catalina"),
+        ("san_clemente", 32.900000, -118.500000, "San Clemente"),
+    )
+    for label, raw_lat, raw_lon, expected_island in island_cases:
+        db_path = tmp_path / f"{label}.duckdb"
+        _write_synthetic_patients_db(
+            db_path,
+            [("PAT-ISLAND", None, "90012", raw_lat, raw_lon, "Los Angeles")],
+        )
+        with pytest.raises(CouplingSnapError, match=expected_island):
+            run_stage3a(
+                db_path, registry, mainland_tiger, zip_catalog, _FakeStage3AValhallaClient()
+            )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import math
 from collections.abc import Mapping, Sequence
@@ -12,7 +13,6 @@ import shapely
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, shape
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
-from shapely.prepared import prep
 from shapely.validation import make_valid
 
 from clinic_atlas.contracts import (
@@ -128,53 +128,99 @@ def _round4(value: float) -> float:
 def build_c6a_peer_matrix(
     registry: ClinicRegistry,
     valhalla_client: CouplingValhallaClient,
+    *,
+    max_workers: int = 1,
+    clinic_routing_coords: Mapping[str, tuple[float, float]] | None = None,
 ) -> tuple[PeerMatrixPack, C6aTelemetry]:
     """Build and validate the full dense N x N C6a peer travel matrix via <=25x25 tiling."""
+    if isinstance(max_workers, bool) or max_workers < 1:
+        raise ValueError(f"max_workers must be >= 1, got {max_workers!r}.")
+
     clinics = registry.clinics
     n = len(clinics)
     coords = [(c.snapped_lat, c.snapped_lon) for c in clinics]
+    route_coords = [
+        clinic_routing_coords[c.clinic_id]
+        if clinic_routing_coords is not None and c.clinic_id in clinic_routing_coords
+        else (c.snapped_lat, c.snapped_lon)
+        for c in clinics
+    ]
     durations = [0] * (n * n)
     distances = [0] * (n * n)
 
-    for row_start in range(0, n, MATRIX_MAX_BLOCK):
-        row_end = min(n, row_start + MATRIX_MAX_BLOCK)
-        src_slice = coords[row_start:row_end]
-        for col_start in range(0, n, MATRIX_MAX_BLOCK):
-            col_end = min(n, col_start + MATRIX_MAX_BLOCK)
-            tgt_slice = coords[col_start:col_end]
-            block = valhalla_client.sources_to_targets(src_slice, tgt_slice)
-            for local_i in range(row_end - row_start):
-                i = row_start + local_i
-                lat_i, lon_i = coords[i]
-                for local_j in range(col_end - col_start):
-                    j = col_start + local_j
-                    idx = i * n + j
-                    if i == j:
-                        durations[idx] = 0
-                        distances[idx] = 0
-                        continue
-                    cell = block[local_i][local_j]
-                    raw_time = _extract_finite_float(cell.get("time"))
-                    raw_dist = _extract_finite_float(cell.get("distance"))
-                    if raw_time is None or raw_dist is None or raw_time <= 0.0 or raw_dist <= 0.0:
-                        raise CouplingRoutingError(
-                            f"Invalid off-diagonal /sources_to_targets cell ({clinics[i].clinic_id}"
-                            f" -> {clinics[j].clinic_id}): {cell!r}"
-                        )
-                    lat_j, lon_j = coords[j]
-                    hav_miles = haversine_miles(lat_i, lon_i, lat_j, lon_j)
-                    if raw_dist < MIN_ROAD_TO_HAVERSINE_RATIO * hav_miles:
-                        raise CouplingRoutingError(
-                            f"Pair ({clinics[i].clinic_id}, {clinics[j].clinic_id}) raw road "
-                            f"distance {raw_dist:.4f} mi < {MIN_ROAD_TO_HAVERSINE_RATIO} * "
-                            f"Haversine ({hav_miles:.4f} mi)."
-                        )
-                    sec = max(1, round(raw_time))
-                    tenths = max(1, round(raw_dist * 10.0))
-                    if (tenths / 10.0) < MIN_ROAD_TO_HAVERSINE_RATIO * hav_miles:
-                        tenths += 1
-                    durations[idx] = sec
-                    distances[idx] = tenths
+    tiles = [
+        (
+            row_start,
+            min(n, row_start + MATRIX_MAX_BLOCK),
+            col_start,
+            min(n, col_start + MATRIX_MAX_BLOCK),
+        )
+        for row_start in range(0, n, MATRIX_MAX_BLOCK)
+        for col_start in range(0, n, MATRIX_MAX_BLOCK)
+    ]
+
+    blocks_by_tile: dict[tuple[int, int], list[list[dict[str, object]]]] = {}
+    if max_workers == 1 or len(tiles) <= 1:
+        for row_start, row_end, col_start, col_end in tiles:
+            blocks_by_tile[(row_start, col_start)] = valhalla_client.sources_to_targets(
+                route_coords[row_start:row_end],
+                route_coords[col_start:col_end],
+            )
+    else:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(max_workers, len(tiles))
+        ) as executor:
+            future_map = {
+                executor.submit(
+                    valhalla_client.sources_to_targets,
+                    route_coords[row_start:row_end],
+                    route_coords[col_start:col_end],
+                ): (row_start, col_start)
+                for row_start, row_end, col_start, col_end in tiles
+            }
+            try:
+                for future in concurrent.futures.as_completed(future_map):
+                    key = future_map[future]
+                    blocks_by_tile[key] = future.result()
+            except Exception:
+                for pending in future_map:
+                    pending.cancel()
+                raise
+
+    for row_start, row_end, col_start, col_end in tiles:
+        block = blocks_by_tile[(row_start, col_start)]
+        for local_i in range(row_end - row_start):
+            i = row_start + local_i
+            lat_i, lon_i = coords[i]
+            for local_j in range(col_end - col_start):
+                j = col_start + local_j
+                idx = i * n + j
+                if i == j:
+                    durations[idx] = 0
+                    distances[idx] = 0
+                    continue
+                cell = block[local_i][local_j]
+                raw_time = _extract_finite_float(cell.get("time"))
+                raw_dist = _extract_finite_float(cell.get("distance"))
+                if raw_time is None or raw_dist is None or raw_time <= 0.0 or raw_dist <= 0.0:
+                    raise CouplingRoutingError(
+                        f"Invalid off-diagonal /sources_to_targets cell ({clinics[i].clinic_id}"
+                        f" -> {clinics[j].clinic_id}): {cell!r}"
+                    )
+                lat_j, lon_j = coords[j]
+                hav_miles = haversine_miles(lat_i, lon_i, lat_j, lon_j)
+                if raw_dist < MIN_ROAD_TO_HAVERSINE_RATIO * hav_miles:
+                    raise CouplingRoutingError(
+                        f"Pair ({clinics[i].clinic_id}, {clinics[j].clinic_id}) raw road "
+                        f"distance {raw_dist:.4f} mi < {MIN_ROAD_TO_HAVERSINE_RATIO} * "
+                        f"Haversine ({hav_miles:.4f} mi)."
+                    )
+                sec = max(1, round(raw_time))
+                tenths = max(1, round(raw_dist * 10.0))
+                if (tenths / 10.0) < MIN_ROAD_TO_HAVERSINE_RATIO * hav_miles:
+                    tenths += 1
+                durations[idx] = sec
+                distances[idx] = tenths
 
     matrix = PeerMatrixPack(
         cohort_mode=registry.cohort_mode,
@@ -326,9 +372,19 @@ def _fetch_mainland_route_points(
     origin: ClinicRecord,
     peer: ClinicRecord,
     valhalla_client: CouplingValhallaClient,
+    *,
+    clinic_routing_coords: Mapping[str, tuple[float, float]] | None = None,
 ) -> tuple[tuple[tuple[float, float], ...], bool]:
-    origin_coord = (origin.snapped_lat, origin.snapped_lon)
-    peer_coord = (peer.snapped_lat, peer.snapped_lon)
+    origin_coord = (
+        clinic_routing_coords[origin.clinic_id]
+        if clinic_routing_coords is not None and origin.clinic_id in clinic_routing_coords
+        else (origin.snapped_lat, origin.snapped_lon)
+    )
+    peer_coord = (
+        clinic_routing_coords[peer.clinic_id]
+        if clinic_routing_coords is not None and peer.clinic_id in clinic_routing_coords
+        else (peer.snapped_lat, peer.snapped_lon)
+    )
     excludes: list[tuple[float, float]] = []
 
     for _attempt in range(MAX_ROUTE_EXCLUDE_ATTEMPTS + 1):
@@ -352,77 +408,138 @@ def _fetch_mainland_route_points(
     )
 
 
+def _build_single_clinic_c6b_shard(
+    origin: ClinicRecord,
+    peers: Sequence[NearestPeerSummary],
+    clinic_by_id: Mapping[str, ClinicRecord],
+    cohort_mode: Literal["mini", "prod"],
+    valhalla_client: CouplingValhallaClient,
+    clinic_routing_coords: Mapping[str, tuple[float, float]] | None = None,
+) -> tuple[ClinicRouteShard, int, int, int]:
+    raw_points_by_peer: dict[str, tuple[tuple[float, float], ...]] = {}
+    pair_count = 0
+    rerouted_count = 0
+    for peer_summary in peers:
+        peer_rec = clinic_by_id[peer_summary.peer_clinic_id]
+        pts5, was_rerouted = _fetch_mainland_route_points(
+            origin,
+            peer_rec,
+            valhalla_client,
+            clinic_routing_coords=clinic_routing_coords,
+        )
+        pair_count += 1
+        if was_rerouted:
+            rerouted_count += 1
+        raw_points_by_peer[peer_rec.clinic_id] = pts5
+
+    chosen_shard: ClinicRouteShard | None = None
+    chosen_size = 0
+    for tol in ROUTE_SIMPLIFY_TOLERANCES:
+        encoded_map: dict[str, str] = {}
+        for peer_id in sorted(raw_points_by_peer):
+            pts = raw_points_by_peer[peer_id]
+            if tol > 0.0 and len(pts) > 2:
+                ls = LineString([(lon, lat) for lat, lon in pts])
+                simplified = _simplify_geom(ls, tol)
+                coords_seq = cast("Sequence[tuple[float, float]]", cast("Any", simplified).coords)
+                simp_pts = [
+                    (round(float(y), POLYLINE_PRECISION), round(float(x), POLYLINE_PRECISION))
+                    for x, y in coords_seq
+                ]
+                if len(simp_pts) < 2:
+                    simp_pts = [pts[0], pts[-1]]
+            else:
+                simp_pts = list(pts)
+            enc5 = encode_polyline(simp_pts, precision=POLYLINE_PRECISION)
+            decoded_check = decode_polyline(enc5, precision=POLYLINE_PRECISION)
+            if len(decoded_check) < 2:
+                raise CouplingRoutingError(
+                    f"Simplified route {origin.clinic_id} -> {peer_id} dropped below 2 pts."
+                )
+            for lat, lon in decoded_check:
+                assert_mainland_la_point(lat, lon)
+            encoded_map[peer_id] = enc5
+
+        candidate = ClinicRouteShard(
+            cohort_mode=cohort_mode,
+            origin_clinic_id=origin.clinic_id,
+            polyline_precision=POLYLINE_PRECISION,
+            peer_polylines=encoded_map,
+        )
+        size_bytes = len(canonical_json_bytes(candidate))
+        if size_bytes < MAX_C6B_SHARD_BYTES:
+            assert_c6b_byte_ceiling(candidate, origin.clinic_id)
+            chosen_shard = candidate
+            chosen_size = size_bytes
+            break
+
+    if chosen_shard is None:
+        raise CouplingRoutingError(
+            f"C6b route shard for '{origin.clinic_id}' exceeds {MAX_C6B_SHARD_BYTES} bytes "
+            "across all simplification tolerances."
+        )
+    return chosen_shard, pair_count, rerouted_count, chosen_size
+
+
 def build_c6b_route_shards(
     registry: ClinicRegistry,
     nearest_peers_by_clinic: Mapping[str, Sequence[NearestPeerSummary]],
     valhalla_client: CouplingValhallaClient,
+    *,
+    max_workers: int = 1,
+    clinic_routing_coords: Mapping[str, tuple[float, float]] | None = None,
 ) -> tuple[dict[str, ClinicRouteShard], C6bTelemetry]:
     """Build C6b precision-5 route shards with border rerouting & adaptive simplification."""
+    if isinstance(max_workers, bool) or max_workers < 1:
+        raise ValueError(f"max_workers must be >= 1, got {max_workers!r}.")
+
     clinic_by_id = {c.clinic_id: c for c in registry.clinics}
+    per_clinic_results: dict[str, tuple[ClinicRouteShard, int, int, int]] = {}
+
+    if max_workers == 1 or len(registry.clinics) <= 1:
+        for origin in registry.clinics:
+            per_clinic_results[origin.clinic_id] = _build_single_clinic_c6b_shard(
+                origin,
+                nearest_peers_by_clinic[origin.clinic_id],
+                clinic_by_id,
+                registry.cohort_mode,
+                valhalla_client,
+                clinic_routing_coords=clinic_routing_coords,
+            )
+    else:
+        worker_count = min(max_workers, len(registry.clinics))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as executor:
+            future_map = {
+                executor.submit(
+                    _build_single_clinic_c6b_shard,
+                    origin,
+                    nearest_peers_by_clinic[origin.clinic_id],
+                    clinic_by_id,
+                    registry.cohort_mode,
+                    valhalla_client,
+                    clinic_routing_coords,
+                ): origin.clinic_id
+                for origin in registry.clinics
+            }
+            try:
+                for future in concurrent.futures.as_completed(future_map):
+                    cid = future_map[future]
+                    per_clinic_results[cid] = future.result()
+            except Exception:
+                for pending in future_map:
+                    pending.cancel()
+                raise
+
     shards: dict[str, ClinicRouteShard] = {}
     total_pairs = 0
     rerouted_pairs = 0
     max_shard_bytes = 0
-
     for origin in registry.clinics:
-        peers = nearest_peers_by_clinic[origin.clinic_id]
-        raw_points_by_peer: dict[str, tuple[tuple[float, float], ...]] = {}
-        for peer_summary in peers:
-            peer_rec = clinic_by_id[peer_summary.peer_clinic_id]
-            pts5, was_rerouted = _fetch_mainland_route_points(origin, peer_rec, valhalla_client)
-            total_pairs += 1
-            if was_rerouted:
-                rerouted_pairs += 1
-            raw_points_by_peer[peer_rec.clinic_id] = pts5
-
-        chosen_shard: ClinicRouteShard | None = None
-        for tol in ROUTE_SIMPLIFY_TOLERANCES:
-            encoded_map: dict[str, str] = {}
-            for peer_id in sorted(raw_points_by_peer):
-                pts = raw_points_by_peer[peer_id]
-                if tol > 0.0 and len(pts) > 2:
-                    ls = LineString([(lon, lat) for lat, lon in pts])
-                    simplified = _simplify_geom(ls, tol)
-                    coords_seq = cast(
-                        "Sequence[tuple[float, float]]", cast("Any", simplified).coords
-                    )
-                    simp_pts = [
-                        (round(float(y), POLYLINE_PRECISION), round(float(x), POLYLINE_PRECISION))
-                        for x, y in coords_seq
-                    ]
-                    if len(simp_pts) < 2:
-                        simp_pts = [pts[0], pts[-1]]
-                else:
-                    simp_pts = list(pts)
-                enc5 = encode_polyline(simp_pts, precision=POLYLINE_PRECISION)
-                decoded_check = decode_polyline(enc5, precision=POLYLINE_PRECISION)
-                if len(decoded_check) < 2:
-                    raise CouplingRoutingError(
-                        f"Simplified route {origin.clinic_id} -> {peer_id} dropped below 2 pts."
-                    )
-                for lat, lon in decoded_check:
-                    assert_mainland_la_point(lat, lon)
-                encoded_map[peer_id] = enc5
-
-            candidate = ClinicRouteShard(
-                cohort_mode=registry.cohort_mode,
-                origin_clinic_id=origin.clinic_id,
-                polyline_precision=POLYLINE_PRECISION,
-                peer_polylines=encoded_map,
-            )
-            size_bytes = len(canonical_json_bytes(candidate))
-            if size_bytes < MAX_C6B_SHARD_BYTES:
-                chosen_shard = candidate
-                assert_c6b_byte_ceiling(chosen_shard, origin.clinic_id)
-                max_shard_bytes = max(max_shard_bytes, size_bytes)
-                break
-
-        if chosen_shard is None:
-            raise CouplingRoutingError(
-                f"C6b route shard for '{origin.clinic_id}' exceeds {MAX_C6B_SHARD_BYTES} bytes "
-                "across all simplification tolerances."
-            )
-        shards[origin.clinic_id] = chosen_shard
+        shard, pair_cnt, rerouted_cnt, size_bytes = per_clinic_results[origin.clinic_id]
+        shards[origin.clinic_id] = shard
+        total_pairs += pair_cnt
+        rerouted_pairs += rerouted_cnt
+        max_shard_bytes = max(max_shard_bytes, size_bytes)
 
     return shards, C6bTelemetry(
         total_route_pairs=total_pairs,
@@ -570,10 +687,17 @@ def _geometry_to_geojson_dict(geom: Polygon | MultiPolygon) -> dict[str, object]
 def fetch_raw_isochrones(
     clinic: ClinicRecord,
     valhalla_client: CouplingValhallaClient,
+    *,
+    clinic_routing_coords: Mapping[str, tuple[float, float]] | None = None,
 ) -> dict[int, Polygon | MultiPolygon]:
     """Fetch 10/20/30-min Valhalla /isochrone polygons indexed by integer contour minutes."""
+    origin_coord = (
+        clinic_routing_coords[clinic.clinic_id]
+        if clinic_routing_coords is not None and clinic.clinic_id in clinic_routing_coords
+        else (clinic.snapped_lat, clinic.snapped_lon)
+    )
     resp = valhalla_client.isochrone(
-        (clinic.snapped_lat, clinic.snapped_lon),
+        origin_coord,
         contours_minutes=ISOCHRONE_BANDS_MINUTES,
         generalize=ISOCHRONE_GENERALIZE_METERS,
         denoise=ISOCHRONE_DENOISE,
@@ -626,11 +750,84 @@ def fetch_and_clip_clinic_isochrones(
     clinic: ClinicRecord,
     tiger: MainlandLaPolygon,
     valhalla_client: CouplingValhallaClient,
+    *,
+    clinic_routing_coords: Mapping[str, tuple[float, float]] | None = None,
 ) -> RawClinicIsochrones:
     """Fetch 10/20/30-min Valhalla isochrones and clip strictly to MainlandLaPolygon."""
-    raw = fetch_raw_isochrones(clinic, valhalla_client)
+    raw = fetch_raw_isochrones(clinic, valhalla_client, clinic_routing_coords=clinic_routing_coords)
     clipped = {m: _clip_and_prune_slivers(raw[m], tiger) for m in ISOCHRONE_BANDS_MINUTES}
     return RawClinicIsochrones(clinic_id=clinic.clinic_id, clipped_by_minutes=clipped)
+
+
+def fetch_and_clip_all_isochrones(
+    clinics: Sequence[ClinicRecord],
+    tiger: MainlandLaPolygon,
+    valhalla_client: CouplingValhallaClient,
+    *,
+    max_workers: int = 1,
+    clinic_routing_coords: Mapping[str, tuple[float, float]] | None = None,
+) -> dict[str, RawClinicIsochrones]:
+    """Fetch and clip 10/20/30-min isochrones across clinics in canonical clinic_id order."""
+    if isinstance(max_workers, bool) or max_workers < 1:
+        raise ValueError(f"max_workers must be >= 1, got {max_workers!r}.")
+
+    ordered_clinics = sorted(clinics, key=lambda c: c.clinic_id)
+    if max_workers == 1 or len(ordered_clinics) <= 1:
+        return {
+            clinic.clinic_id: fetch_and_clip_clinic_isochrones(
+                clinic,
+                tiger,
+                valhalla_client,
+                clinic_routing_coords=clinic_routing_coords,
+            )
+            for clinic in ordered_clinics
+        }
+
+    by_id: dict[str, RawClinicIsochrones] = {}
+    worker_count = min(max_workers, len(ordered_clinics))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as executor:
+        future_map = {
+            executor.submit(
+                fetch_and_clip_clinic_isochrones,
+                clinic,
+                tiger,
+                valhalla_client,
+                clinic_routing_coords=clinic_routing_coords,
+            ): (clinic.clinic_id)
+            for clinic in ordered_clinics
+        }
+        try:
+            for future in concurrent.futures.as_completed(future_map):
+                cid = future_map[future]
+                by_id[cid] = future.result()
+        except Exception:
+            for pending in future_map:
+                pending.cancel()
+            raise
+
+    return {clinic.clinic_id: by_id[clinic.clinic_id] for clinic in ordered_clinics}
+
+
+def build_patient_points_array(
+    points: Sequence[Point] | Sequence[tuple[float, float]],
+) -> Any:
+    """Build a contiguous Shapely 2.x point array from Point objects or (lon, lat) tuples."""
+    if not points:
+        return cast("Any", shapely).points([])
+    coords = [
+        (float(pt.x), float(pt.y)) if isinstance(pt, Point) else (float(pt[0]), float(pt[1]))
+        for pt in points
+    ]
+    return cast("Any", shapely).points(coords)
+
+
+def count_covered_points(geom: Polygon | MultiPolygon, points_array: Any) -> int:
+    """Count points covered by `geom` using vectorized Shapely 2.x GEOS predicates."""
+    if len(points_array) == 0:
+        return 0
+    cast("Any", shapely).prepare(geom)
+    mask = cast("Any", shapely).covers(geom, points_array)
+    return int(mask.sum())
 
 
 def build_quantized_isochrone_collection(
@@ -638,8 +835,14 @@ def build_quantized_isochrone_collection(
     all_patient_points: Sequence[Point],
     *,
     simplify_tolerance: float,
+    patient_points_array: Any | None = None,
 ) -> IsochroneFeatureCollection:
     """Quantize 10/20/30m isochrones to 4 decimals and measure reloaded JSON area & PIP."""
+    pts_array = (
+        patient_points_array
+        if patient_points_array is not None
+        else build_patient_points_array(all_patient_points)
+    )
     # Step 1 (Tightening 1): Simplify & snap each band to 0.0001 deg FIRST.
     snapped_bands: dict[int, Polygon | MultiPolygon] = {}
     for minutes in ISOCHRONE_BANDS_MINUTES:
@@ -671,8 +874,7 @@ def build_quantized_isochrone_collection(
                 f"Serialized 4-decimal isochrone ({raw_isochrones.clinic_id}, {minutes}m) "
                 "has non-positive area."
             )
-        prepared = prep(reloaded_geom)
-        patient_count = sum(1 for pt in all_patient_points if prepared.covers(pt))
+        patient_count = count_covered_points(reloaded_geom, pts_array)
 
         contract_geom: IsochroneGeometry
         if reloaded_dict["type"] == "Polygon":

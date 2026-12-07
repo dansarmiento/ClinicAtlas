@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import socket
+import struct
+import time
 from http.client import HTTPResponse
 from pathlib import Path
 from typing import Any
@@ -185,6 +188,41 @@ def test_audit_static_bundle_enforces_ceilings_hygiene_and_budget(tmp_path: Path
     with pytest.raises(ValueError, match="strictly outside"):
         resolve_web_bundle_dir(repo_root, "mini", bundle_dir_override=repo_root / "web")
 
+    # release_manifest.json is permitted, included in SI bytes, and hygiene-scanned
+    clean_rm: dict[str, object] = {
+        "schema_version": "1.0",
+        "cohort_mode": "mini",
+        "bundle_tree_sha256": "0" * 64,
+        "files": [],
+    }
+    rm_path = bundle / "release_manifest.json"
+    rm_path.write_text(json.dumps(clean_rm), encoding="utf-8")
+    css_path.write_text("body { margin: 0; }\n", encoding="utf-8")
+    summary_with_rm = audit_static_bundle(bundle, "mini")
+    assert summary_with_rm.total_bundle_bytes > summary.total_bundle_bytes
+    rm_path.write_text('{"note": "copay"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="billing/RCM"):
+        audit_static_bundle(bundle, "mini")
+    rm_path.write_text(json.dumps(clean_rm), encoding="utf-8")
+
+    # Opaque encoded polyline5 substrings like @rCM` in data/c6b/*.json pass; keys fail closed.
+    c6b_sample = sorted((bundle / "data" / "c6b").glob("*.json"))[0]
+    orig_c6b = c6b_sample.read_text(encoding="utf-8")
+    c6b_poly_payload: dict[str, object] = {
+        "cohort_mode": "mini",
+        "origin_clinic_id": c6b_sample.stem,
+        "polyline_precision": 5,
+        "peer_polylines": {"P1": "Un@CFELGVi@rBe@rCM`BIrB"},
+    }
+    c6b_sample.write_text(json.dumps(c6b_poly_payload), encoding="utf-8")
+    assert audit_static_bundle(bundle, "mini").c6b_count == 15
+
+    c6b_poly_payload["origin_clinic_id"] = "rcm"
+    c6b_sample.write_text(json.dumps(c6b_poly_payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="billing/RCM"):
+        audit_static_bundle(bundle, "mini")
+    c6b_sample.write_text(orig_c6b, encoding="utf-8")
+
     over_budget = G3Report(
         cohort_mode="mini",
         results=(
@@ -198,3 +236,44 @@ def test_audit_static_bundle_enforces_ceilings_hygiene_and_budget(tmp_path: Path
         total_elapsed_seconds=G3_BUDGET_SECONDS + 1.0,
     )
     assert over_budget.passed is False
+
+
+def test_range_server_suppresses_keepalive_tcp_rst_stderr(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    bundle = tmp_path / "bundle"
+    _write_minimal_bundle(bundle)
+
+    srv = RangeStaticBundleServer(bundle)
+    port = srv.start()
+    try:
+        sock = socket.create_connection(("127.0.0.1", port), timeout=5.0)
+        try:
+            sock.sendall(
+                b"GET /index.html HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n"
+            )
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = sock.recv(4096)
+                assert chunk
+                buf += chunk
+            header_bytes, rest = buf.split(b"\r\n\r\n", 1)
+            content_len = 0
+            for line in header_bytes.decode("latin1").split("\r\n")[1:]:
+                if line.lower().startswith("content-length:"):
+                    content_len = int(line.split(":", 1)[1].strip())
+                    break
+            while len(rest) < content_len:
+                chunk = sock.recv(4096)
+                assert chunk
+                rest += chunk
+            # Terminate keep-alive socket with abrupt TCP RST (SO_LINGER=1, timeout=0)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        finally:
+            sock.close()
+        time.sleep(0.05)
+    finally:
+        srv.stop()
+
+    assert capsys.readouterr().err == ""

@@ -26,6 +26,7 @@ from clinic_atlas.clinical.reconciliation import (
 from clinic_atlas.clinical.rollups import ClinicalRollupBundle, compute_clinical_rollups
 from clinic_atlas.clinical.staging import stage_synthea_batches_to_duckdb
 from clinic_atlas.clinical.synthea import (
+    DEFAULT_SYNTHEA_MAX_WORKERS,
     SubprocessSyntheaRunner,
     SyntheaRunner,
     build_c1_provider_mappings,
@@ -154,10 +155,18 @@ def run_clinical_build(
     sync_committed_mini: bool = False,
     env: Mapping[str, str] | None = None,
     require_non_empty_mini_panels: bool = True,
+    max_workers: int | None = None,
 ) -> ClinicalBuildReceipt:
     """Execute multi-city Synthea simulation, DuckDB staging, rollups, and reconciliation."""
     paths = ClinicalPaths.resolve(repo_root, env=env, scratch_override=scratch_override)
     expected_sha, _, synthea_version = load_locked_synthea_metadata(paths.repo_root)
+    effective_workers = (
+        max_workers
+        if max_workers is not None
+        else (DEFAULT_SYNTHEA_MAX_WORKERS if runner is None else 1)
+    )
+    if isinstance(effective_workers, bool) or effective_workers < 1:
+        raise ValueError(f"max_workers must be >= 1, got {effective_workers!r}.")
 
     if runner is None:
         java_bin, _ = discover_java17(env=env)
@@ -186,6 +195,7 @@ def run_clinical_build(
         primary_care_csv=primary_csv,
         urgent_care_csv=urgent_csv,
         runner=active_runner,
+        max_workers=effective_workers,
     )
 
     db_path = paths.duckdb_path(cohort)

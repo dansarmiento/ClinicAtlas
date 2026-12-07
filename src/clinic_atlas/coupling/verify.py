@@ -24,6 +24,7 @@ from clinic_atlas.contracts import (
     canonical_sha256,
 )
 from clinic_atlas.coupling.config import (
+    DEFAULT_VALHALLA_WORKERS,
     REQUIRED_VALHALLA_ACTIONS,
     CouplingDeterminismError,
     CouplingPaths,
@@ -32,13 +33,16 @@ from clinic_atlas.coupling.config import (
     load_locked_pmtiles_metadata,
     load_locked_valhalla_version,
 )
-from clinic_atlas.coupling.stage3a import load_mainland_zip_catalog, run_stage3a
+from clinic_atlas.coupling.stage3a import (
+    load_mainland_zip_catalog,
+    resolve_clinic_routing_coords,
+    run_stage3a,
+)
 from clinic_atlas.coupling.stage3b import (
-    RawClinicIsochrones,
     build_c6a_peer_matrix,
     build_c6b_route_shards,
     compute_nearest_peers_by_clinic,
-    fetch_and_clip_clinic_isochrones,
+    fetch_and_clip_all_isochrones,
 )
 from clinic_atlas.coupling.stage3c import (
     CouplingBuildManifest,
@@ -236,20 +240,25 @@ def run_coupling_preflight(
     load_mainland_zip_catalog(paths.synthea_jar_path, tiger)
     _, c2_sha256, _ = _load_m2_inputs(paths, cohort, c1_sha256)
 
+    owns_client = valhalla_client is None
     client: CouplingValhallaClient = (
         valhalla_client if valhalla_client is not None else HttpCouplingValhallaClient()
     )
-    valhalla_version = _verify_valhalla_ready(paths.repo_root, client)
-    return CouplingPreflightReport(
-        cohort_mode=cohort,
-        valhalla_version=valhalla_version,
-        clinic_count=len(registry.clinics),
-        pmtiles_bytes=pmtiles_bytes,
-        pmtiles_sha256=pmtiles_sha,
-        synthea_jar_sha256=jar_sha,
-        c1_sha256=c1_sha256,
-        c2_sha256=c2_sha256,
-    )
+    try:
+        valhalla_version = _verify_valhalla_ready(paths.repo_root, client)
+        return CouplingPreflightReport(
+            cohort_mode=cohort,
+            valhalla_version=valhalla_version,
+            clinic_count=len(registry.clinics),
+            pmtiles_bytes=pmtiles_bytes,
+            pmtiles_sha256=pmtiles_sha,
+            synthea_jar_sha256=jar_sha,
+            c1_sha256=c1_sha256,
+            c2_sha256=c2_sha256,
+        )
+    finally:
+        if owns_client and isinstance(client, HttpCouplingValhallaClient):
+            client.close()
 
 
 def run_coupling_build(
@@ -263,6 +272,7 @@ def run_coupling_build(
     sync_committed_mini: bool = False,
     env: Mapping[str, str] | None = None,
     verify_asset_digests: bool = True,
+    valhalla_workers: int | None = None,
 ) -> CouplingBuildReceipt:
     """Execute Stage 3A -> Stage 3B -> Stage 3C and write off-repo M3 artifacts."""
     paths = CouplingPaths.resolve(
@@ -278,35 +288,66 @@ def run_coupling_build(
     )
     _, c2_sha256, m2_rec = _load_m2_inputs(paths, cohort, c1_sha256)
 
+    effective_workers = (
+        valhalla_workers
+        if valhalla_workers is not None
+        else (DEFAULT_VALHALLA_WORKERS if valhalla_client is None else 1)
+    )
+    if isinstance(effective_workers, bool) or effective_workers < 1:
+        raise ValueError(f"valhalla_workers must be >= 1, got {effective_workers!r}.")
+
+    owns_client = valhalla_client is None
     client: CouplingValhallaClient = (
         valhalla_client if valhalla_client is not None else HttpCouplingValhallaClient()
     )
-    valhalla_version = _verify_valhalla_ready(paths.repo_root, client)
-    zip_catalog = load_mainland_zip_catalog(paths.synthea_jar_path, tiger)
+    try:
+        valhalla_version = _verify_valhalla_ready(paths.repo_root, client)
+        zip_catalog = load_mainland_zip_catalog(paths.synthea_jar_path, tiger)
 
-    # Clean output root so stale shards from prior runs never linger.
-    out_root = paths.coupling_root(cohort)
-    if out_root.exists():
-        shutil.rmtree(out_root)
-    out_root.mkdir(parents=True, exist_ok=True)
+        # Clean output root so stale shards from prior runs never linger.
+        out_root = paths.coupling_root(cohort)
+        if out_root.exists():
+            shutil.rmtree(out_root)
+        out_root.mkdir(parents=True, exist_ok=True)
 
-    # Stage 3A: Residential snapping + ZIP fallback + 90s tie-band attribution -> C3
-    stage3a_res = run_stage3a(
-        paths.clinical_duckdb_path(cohort),
-        registry,
-        tiger,
-        zip_catalog,
-        client,
-    )
+        # Resolve runtime bidirectional-reachable public road anchors for service-road clinics.
+        clinic_routing_coords = resolve_clinic_routing_coords(registry, tiger, client)
 
-    # Stage 3B: C6a peer matrix, C6b precision-5 routes, and clipped 4-dec isochrones
-    c6a_matrix, c6a_telemetry = build_c6a_peer_matrix(registry, client)
-    nearest_peers = compute_nearest_peers_by_clinic(registry, c6a_matrix)
-    c6b_shards, c6b_telemetry = build_c6b_route_shards(registry, nearest_peers, client)
-    raw_isochrones: dict[str, RawClinicIsochrones] = {
-        clinic.clinic_id: fetch_and_clip_clinic_isochrones(clinic, tiger, client)
-        for clinic in registry.clinics
-    }
+        # Stage 3A: Residential snapping + ZIP fallback + 90s tie-band attribution -> C3
+        stage3a_res = run_stage3a(
+            paths.clinical_duckdb_path(cohort),
+            registry,
+            tiger,
+            zip_catalog,
+            client,
+            clinic_routing_coords=clinic_routing_coords,
+        )
+
+        # Stage 3B: C6a peer matrix, C6b precision-5 routes, and clipped 4-dec isochrones
+        c6a_matrix, c6a_telemetry = build_c6a_peer_matrix(
+            registry,
+            client,
+            max_workers=effective_workers,
+            clinic_routing_coords=clinic_routing_coords,
+        )
+        nearest_peers = compute_nearest_peers_by_clinic(registry, c6a_matrix)
+        c6b_shards, c6b_telemetry = build_c6b_route_shards(
+            registry,
+            nearest_peers,
+            client,
+            max_workers=effective_workers,
+            clinic_routing_coords=clinic_routing_coords,
+        )
+        raw_isochrones = fetch_and_clip_all_isochrones(
+            registry.clinics,
+            tiger,
+            client,
+            max_workers=effective_workers,
+            clinic_routing_coords=clinic_routing_coords,
+        )
+    finally:
+        if owns_client and isinstance(client, HttpCouplingValhallaClient):
+            client.close()
 
     # Stage 3C: Post-coupling DuckDB re-aggregation, C4/C5, zero-delta reconciliation & manifest
     stage3c_res = run_stage3c(

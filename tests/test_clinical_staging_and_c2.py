@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -665,5 +666,60 @@ def test_staging_rejects_missing_mini_c1_organization(tmp_path: Path) -> None:
             registry=registry,
             provider_mappings=mappings,
             batch_results=[batch_res],
+            synthea_version="4.0.0",
+        )
+
+
+def test_staging_normalizes_comma_without_space_to_space(tmp_path: Path) -> None:
+    registry, mappings = _build_fixture_registry()
+    comma_name = "ASIAN PACIFIC HEALTH CARE VENTURE,INC. - BELMONT HEALTH CENTER"
+    synthea_name = "ASIAN PACIFIC HEALTH CARE VENTURE INC. - BELMONT HEALTH CENTER"
+
+    clinics = list(registry.clinics)
+    clinics[0] = clinics[0].model_copy(update={"facility_name": comma_name})
+    comma_registry = ClinicRegistry(cohort_mode="mini", clinics=tuple(clinics))
+
+    c1_mappings = list(mappings)
+    c1_mappings[0] = replace(c1_mappings[0], facility_name=comma_name)
+    batches = plan_city_batches(comma_registry)
+
+    batch_dir = tmp_path / "comma_pass" / "b0"
+    org_variant = replace(c1_mappings[0], facility_name=synthea_name)
+    paths = _make_batch_csvs(
+        batch_dir,
+        patient_id="pat-comma-1",
+        encounter_id="enc-comma-1",
+        provider_id="prov-comma-1",
+        c1_mapping=org_variant,
+        extra_c1_orgs=c1_mappings[1:],
+    )
+    batch_res = SyntheaBatchResult(batch=batches[0], csv_dir=batch_dir, csv_paths=paths)
+    c2_manifest, audit = stage_synthea_batches_to_duckdb(
+        db_path=tmp_path / "comma_pass.duckdb",
+        registry=comma_registry,
+        provider_mappings=tuple(c1_mappings),
+        batch_results=[batch_res],
+        synthea_version="4.0.0",
+    )
+    assert audit.table_row_counts["patients"] == 1
+    assert c2_manifest.thread_pool_size == 1
+
+    bad_dir = tmp_path / "comma_fail" / "b0"
+    bad_variant = replace(c1_mappings[0], facility_name="UNRELATED WRONG CLINIC INC.")
+    bad_paths = _make_batch_csvs(
+        bad_dir,
+        patient_id="pat-comma-2",
+        encounter_id="enc-comma-2",
+        provider_id="prov-comma-2",
+        c1_mapping=bad_variant,
+        extra_c1_orgs=c1_mappings[1:],
+    )
+    bad_res = SyntheaBatchResult(batch=batches[0], csv_dir=bad_dir, csv_paths=bad_paths)
+    with pytest.raises(OrganizationConflictError, match="Organization name mismatch"):
+        stage_synthea_batches_to_duckdb(
+            db_path=tmp_path / "comma_fail.duckdb",
+            registry=comma_registry,
+            provider_mappings=tuple(c1_mappings),
+            batch_results=[bad_res],
             synthea_version="4.0.0",
         )

@@ -22,12 +22,18 @@ from clinic_atlas.clinical.config import (
     load_locked_synthea_metadata,
     parse_java_major_version,
 )
+from clinic_atlas.clinical.db import DuckDbSession
+from clinic_atlas.clinical.staging import EXPECTED_RAW_HEADERS, stage_synthea_batches_to_duckdb
 from clinic_atlas.clinical.synthea import (
+    SYNTHEA_JVM_MAX_HEAP,
+    C1ProviderMapping,
     SubprocessSyntheaRunner,
     build_c1_provider_mappings,
+    compute_city_timeout_seconds,
     derive_city_seed,
     plan_city_batches,
     render_synthea_properties,
+    run_multi_city_synthea,
     synthea_provider_uuid,
     validate_batch_csv_quarantine,
 )
@@ -339,9 +345,12 @@ def test_subprocess_synthea_runner_pins_reference_and_end_dates(
         cwd: Path,
         capture_output: bool,
         text: bool,
+        timeout: int,
         check: bool,
     ) -> _FakeCompleted:
         _ = (cwd, capture_output, text, check)
+        assert timeout == compute_city_timeout_seconds(140)
+        assert timeout >= 3600
         captured.append(list(cmd))
         return _FakeCompleted()
 
@@ -357,6 +366,8 @@ def test_subprocess_synthea_runner_pins_reference_and_end_dates(
     assert out_csv == tmp_path / "batch" / "output" / "csv"
     assert len(captured) == 1
     cmd = captured[0]
+    assert SYNTHEA_JVM_MAX_HEAP in cmd
+    assert compute_city_timeout_seconds(15_610) == 15_610
     tz_idx = cmd.index("-Duser.timezone=UTC")
     jar_idx = cmd.index("-jar")
     r_idx = cmd.index("-r")
@@ -397,3 +408,196 @@ def test_build_c1_provider_mappings_rejects_csv_to_c1_mismatch(
 
     with pytest.raises(ClinicalPreflightError, match=expected_msg):
         build_c1_provider_mappings(registry, pc_csv, uc_csv)
+
+
+def _write_mini_city_csv_dir(
+    csv_dir: Path,
+    *,
+    city: str,
+    mappings: Sequence[C1ProviderMapping],
+    patient_prefix: str,
+) -> None:
+    csv_dir.mkdir(parents=True, exist_ok=True)
+    city_mappings = [m for m in mappings if m.synthea_city == city]
+    mapping = city_mappings[0]
+    pat_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{patient_prefix}:{city}:pat"))
+    enc_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{patient_prefix}:{city}:enc"))
+    prov_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{patient_prefix}:{city}:prov"))
+    rows_by_table: dict[str, list[list[str]]] = {
+        "patients": [
+            [
+                pat_id,
+                "1985-04-12",
+                "",
+                "999-99-9999",
+                "D1234",
+                "P1234",
+                "Ms.",
+                "Ana",
+                "M",
+                "Lopez",
+                "",
+                "",
+                "S",
+                "white",
+                "hispanic",
+                "F",
+                "Los Angeles  California  US",
+                "10 Oak St",
+                city,
+                "California",
+                "Los Angeles County",
+                "037",
+                "90012",
+                f"{mapping.snapped_lat:.6f}",
+                f"{mapping.snapped_lon:.6f}",
+                "100.00",
+                "200.00",
+                "50000",
+            ]
+        ],
+        "organizations": [
+            [
+                m.synthea_org_uuid,
+                m.facility_name,
+                "100 Main St",
+                m.synthea_city,
+                "CA",
+                "90012",
+                f"{m.snapped_lat:.6f}",
+                f"{m.snapped_lon:.6f}",
+                "000-000-0000",
+                "1000.00",
+                "1",
+            ]
+            for m in mappings
+        ],
+        "providers": [
+            [
+                prov_id,
+                mapping.synthea_org_uuid,
+                "Dr. Jordan Lee",
+                "M",
+                "GENERAL PRACTICE",
+                "100 Main St",
+                city,
+                "CA",
+                "90012",
+                f"{mapping.snapped_lat:.6f}",
+                f"{mapping.snapped_lon:.6f}",
+                "1",
+                "0",
+            ]
+        ],
+        "encounters": [
+            [
+                enc_id,
+                "2025-05-01T10:00:00Z",
+                "2025-05-01T10:30:00Z",
+                pat_id,
+                mapping.synthea_org_uuid,
+                prov_id,
+                "payer-0001",
+                "wellness",
+                "162673000",
+                "General exam",
+                "0.00",
+                "0.00",
+                "0.00",
+                "",
+                "",
+            ]
+        ],
+        "procedures": [],
+        "observations": [],
+        "imaging_studies": [],
+        "conditions": [],
+    }
+    for table, header in EXPECTED_RAW_HEADERS.items():
+        with (csv_dir / f"{table}.csv").open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(header)
+            writer.writerows(rows_by_table[table])
+
+
+def test_multi_city_parallel_lpt_parity_cancellation_and_streaming_hash(tmp_path: Path) -> None:
+    registry = _make_two_city_registry()
+    pc_csv, uc_csv = _write_dual_csvs(tmp_path, registry)
+    mappings = build_c1_provider_mappings(registry, pc_csv, uc_csv)
+    batches = plan_city_batches(registry)
+
+    class _FakeMultiRunner:
+        def __init__(self, *, fail_city: str | None = None) -> None:
+            self._fail_city = fail_city
+
+        def run_city_batch(
+            self,
+            batch: CityBatchSpec,
+            batch_dir: Path,
+            properties_path: Path,
+        ) -> Path:
+            _ = properties_path
+            if self._fail_city is not None and batch.synthea_city == self._fail_city:
+                raise RuntimeError(f"boom on {batch.synthea_city}")
+            csv_dir = batch_dir / "output" / "csv"
+            _write_mini_city_csv_dir(
+                csv_dir,
+                city=batch.synthea_city,
+                mappings=mappings,
+                patient_prefix="g4test",
+            )
+            return csv_dir
+
+    seq_res = run_multi_city_synthea(
+        batches=batches,
+        batches_root=tmp_path / "seq",
+        primary_care_csv=pc_csv,
+        urgent_care_csv=uc_csv,
+        runner=_FakeMultiRunner(),
+        max_workers=1,
+    )
+    par_res = run_multi_city_synthea(
+        batches=batches,
+        batches_root=tmp_path / "par",
+        primary_care_csv=pc_csv,
+        urgent_care_csv=uc_csv,
+        runner=_FakeMultiRunner(),
+        max_workers=4,
+    )
+    assert [r.batch.synthea_city for r in par_res] == [r.batch.synthea_city for r in seq_res]
+
+    c2_seq, _ = stage_synthea_batches_to_duckdb(
+        db_path=tmp_path / "seq.duckdb",
+        registry=registry,
+        provider_mappings=mappings,
+        batch_results=seq_res,
+        synthea_version="4.0.0",
+    )
+    c2_par, _ = stage_synthea_batches_to_duckdb(
+        db_path=tmp_path / "par.duckdb",
+        registry=registry,
+        provider_mappings=mappings,
+        batch_results=par_res,
+        synthea_version="4.0.0",
+    )
+    assert c2_seq.output_table_hashes == c2_par.output_table_hashes
+    assert c2_seq.table_row_counts == c2_par.table_row_counts
+
+    with DuckDbSession(tmp_path / "seq.duckdb") as session:
+        all_rows = session.fetchall("SELECT id FROM patients ORDER BY id")
+        streamed = [
+            row
+            for chunk in session.iter_batches("SELECT id FROM patients ORDER BY id", batch_size=1)
+            for row in chunk
+        ]
+        assert streamed == all_rows
+
+    with pytest.raises(RuntimeError, match="boom on Pasadena"):
+        run_multi_city_synthea(
+            batches=batches,
+            batches_root=tmp_path / "fail",
+            primary_care_csv=pc_csv,
+            urgent_care_csv=uc_csv,
+            runner=_FakeMultiRunner(fail_city="Pasadena"),
+            max_workers=4,
+        )

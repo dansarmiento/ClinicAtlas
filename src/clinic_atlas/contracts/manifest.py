@@ -66,6 +66,7 @@ class MilestoneId(StrEnum):
     M2 = "M2"
     M3 = "M3"
     M4 = "M4"
+    M5 = "M5"
 
 
 MILESTONE_ORDER: dict[MilestoneId, int] = {
@@ -74,6 +75,7 @@ MILESTONE_ORDER: dict[MilestoneId, int] = {
     MilestoneId.M2: 2,
     MilestoneId.M3: 3,
     MilestoneId.M4: 4,
+    MilestoneId.M5: 5,
 }
 
 

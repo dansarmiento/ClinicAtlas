@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import csv
 import hashlib
 import re
@@ -31,6 +32,15 @@ from clinic_atlas.contracts import (
 from clinic_atlas.contracts.constants import REFERENCE_CUTOFF_DATE, REQUIRED_THREAD_POOL_SIZE
 
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+DEFAULT_SYNTHEA_MAX_WORKERS: int = 4
+SYNTHEA_JVM_MAX_HEAP: str = "-Xmx4g"
+
+
+def compute_city_timeout_seconds(population_size: int) -> int:
+    """Compute per-city Synthea subprocess timeout (>= 3600s, scaled for large cities)."""
+    if isinstance(population_size, bool) or population_size <= 0:
+        raise ValueError(f"population_size must be positive, got {population_size!r}.")
+    return max(3600, int(population_size))
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,8 +363,10 @@ class SubprocessSyntheaRunner:
         properties_path: Path,
     ) -> Path:
         """Invoke Synthea v4.0.0 for a single city batch and return its `output/csv` path."""
+        timeout_seconds = compute_city_timeout_seconds(batch.population_size)
         cmd: list[str] = [
             str(self._java17_bin),
+            SYNTHEA_JVM_MAX_HEAP,
             "-Duser.timezone=UTC",
             "-jar",
             str(self._synthea_jar),
@@ -373,13 +385,20 @@ class SubprocessSyntheaRunner:
             "California",
             batch.synthea_city,
         ]
-        completed = subprocess.run(
-            cmd,
-            cwd=batch_dir,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            completed = subprocess.run(
+                cmd,
+                cwd=batch_dir,
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"Synthea execution timed out for city '{batch.synthea_city}' "
+                f"after {timeout_seconds}s."
+            ) from exc
         if completed.returncode != 0:
             tail = "\n".join(
                 part.strip()[-2000:]
@@ -393,6 +412,40 @@ class SubprocessSyntheaRunner:
         return batch_dir / "output" / "csv"
 
 
+def _execute_single_city_batch(
+    batch: CityBatchSpec,
+    batches_root: Path,
+    primary_care_csv: Path,
+    urgent_care_csv: Path,
+    runner: SyntheaRunner,
+    thread_pool_size: int,
+) -> SyntheaBatchResult:
+    city_dir = batches_root / slugify_city(batch.synthea_city)
+    if city_dir.exists():
+        shutil.rmtree(city_dir)
+    city_dir.mkdir(parents=True, exist_ok=True)
+
+    empty_va_csv = city_dir / "va_facilities_empty.csv"
+    empty_va_csv.write_text(f"{VA_FACILITIES_CSV_HEADER}\n", encoding="utf-8")
+
+    output_dir = city_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    props_path = city_dir / "synthea.properties"
+    props_text = render_synthea_properties(
+        output_dir=output_dir,
+        primary_care_csv=primary_care_csv,
+        urgent_care_csv=urgent_care_csv,
+        empty_va_csv=empty_va_csv,
+        thread_pool_size=thread_pool_size,
+    )
+    props_path.write_text(props_text, encoding="utf-8")
+
+    csv_dir = runner.run_city_batch(batch, city_dir, props_path)
+    csv_paths = validate_batch_csv_quarantine(csv_dir)
+    return SyntheaBatchResult(batch=batch, csv_dir=csv_dir, csv_paths=csv_paths)
+
+
 def run_multi_city_synthea(
     *,
     batches: Sequence[CityBatchSpec],
@@ -401,37 +454,57 @@ def run_multi_city_synthea(
     urgent_care_csv: Path,
     runner: SyntheaRunner,
     thread_pool_size: int = REQUIRED_THREAD_POOL_SIZE,
+    max_workers: int = 1,
 ) -> tuple[SyntheaBatchResult, ...]:
-    """Execute Synthea batches sequentially in canonical city order with strict quarantine."""
+    """Execute per-city Synthea batches (bounded LPT pool) and return in canonical city order."""
     if not batches:
         raise ValueError("batches must not be empty.")
+    if isinstance(max_workers, bool) or max_workers < 1:
+        raise ValueError(f"max_workers must be >= 1, got {max_workers!r}.")
+
     ordered_batches = canonical_sort_city_batches(batches)
 
-    results: list[SyntheaBatchResult] = []
-    for batch in ordered_batches:
-        city_dir = batches_root / slugify_city(batch.synthea_city)
-        if city_dir.exists():
-            shutil.rmtree(city_dir)
-        city_dir.mkdir(parents=True, exist_ok=True)
+    if max_workers == 1 or len(ordered_batches) == 1:
+        results = [
+            _execute_single_city_batch(
+                batch,
+                batches_root,
+                primary_care_csv,
+                urgent_care_csv,
+                runner,
+                thread_pool_size,
+            )
+            for batch in ordered_batches
+        ]
+        return tuple(results)
 
-        empty_va_csv = city_dir / "va_facilities_empty.csv"
-        empty_va_csv.write_text(f"{VA_FACILITIES_CSV_HEADER}\n", encoding="utf-8")
+    # Schedule largest-population cities first (LPT) across bounded single-threaded JVMs.
+    lpt_batches = sorted(
+        ordered_batches,
+        key=lambda item: (-item.population_size, item.synthea_city),
+    )
+    worker_count = min(max_workers, len(lpt_batches))
+    results_list: list[SyntheaBatchResult] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as executor:
+        futures = [
+            executor.submit(
+                _execute_single_city_batch,
+                batch,
+                batches_root,
+                primary_care_csv,
+                urgent_care_csv,
+                runner,
+                thread_pool_size,
+            )
+            for batch in lpt_batches
+        ]
+        try:
+            for future in concurrent.futures.as_completed(futures):
+                results_list.append(future.result())
+        except Exception:
+            for pending in futures:
+                pending.cancel()
+            raise
 
-        output_dir = city_dir / "output"
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-        props_path = city_dir / "synthea.properties"
-        props_text = render_synthea_properties(
-            output_dir=output_dir,
-            primary_care_csv=primary_care_csv,
-            urgent_care_csv=urgent_care_csv,
-            empty_va_csv=empty_va_csv,
-            thread_pool_size=thread_pool_size,
-        )
-        props_path.write_text(props_text, encoding="utf-8")
-
-        csv_dir = runner.run_city_batch(batch, city_dir, props_path)
-        csv_paths = validate_batch_csv_quarantine(csv_dir)
-        results.append(SyntheaBatchResult(batch=batch, csv_dir=csv_dir, csv_paths=csv_paths))
-
-    return tuple(results)
+    results_list.sort(key=lambda item: item.batch.synthea_city)
+    return tuple(results_list)

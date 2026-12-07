@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
+import threading
 from collections.abc import Mapping, Sequence
-from typing import Protocol, cast
+from types import TracebackType
+from typing import Protocol, Self, cast
 
 from clinic_atlas.contracts.constants import POINT_COORD_DECIMALS
 from clinic_atlas.coupling.config import (
@@ -70,15 +73,76 @@ class CouplingValhallaClient(Protocol):
 
 
 class HttpCouplingValhallaClient:
-    """Uncached pure-stdlib HTTP client for local OrbStack Valhalla (127.0.0.1:18002)."""
+    """Thread-local HTTP/1.1 keep-alive client for local OrbStack Valhalla (127.0.0.1:18002)."""
+
+    _RETRYABLE_CONN_ERRORS = (
+        http.client.RemoteDisconnected,
+        http.client.BadStatusLine,
+        BrokenPipeError,
+        ConnectionResetError,
+    )
 
     def __init__(self, config: ValhallaConfig | None = None) -> None:
         self._config = config or resolve_valhalla_config()
+        self._local = threading.local()
+        self._conn_lock = threading.Lock()
+        self._open_conns: list[http.client.HTTPConnection] = []
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc_val: BaseException | None,
+        _exc_tb: TracebackType | None,
+    ) -> None:
+        self.close()
 
     @property
     def config(self) -> ValhallaConfig:
         """Return resolved Valhalla host/port/timeout settings."""
         return self._config
+
+    def _get_thread_conn(self) -> http.client.HTTPConnection:
+        conn = cast(
+            "http.client.HTTPConnection | None",
+            getattr(self._local, "conn", None),
+        )
+        if conn is not None:
+            return conn
+        new_conn = http.client.HTTPConnection(
+            self._config.host,
+            self._config.port,
+            timeout=self._config.timeout_seconds,
+        )
+        self._local.conn = new_conn
+        with self._conn_lock:
+            self._open_conns.append(new_conn)
+        return new_conn
+
+    def _drop_thread_conn(self) -> None:
+        conn = cast(
+            "http.client.HTTPConnection | None",
+            getattr(self._local, "conn", None),
+        )
+        self._local.conn = None
+        if conn is not None:
+            with self._conn_lock:
+                if conn in self._open_conns:
+                    self._open_conns.remove(conn)
+            with contextlib.suppress(OSError):
+                conn.close()
+
+    def close(self) -> None:
+        """Close all tracked thread-local HTTP connections."""
+        self._local.conn = None
+        with self._conn_lock:
+            conns = list(self._open_conns)
+            self._open_conns.clear()
+        for conn in conns:
+            with contextlib.suppress(OSError):
+                conn.close()
 
     def _request_json(
         self,
@@ -86,29 +150,35 @@ class HttpCouplingValhallaClient:
         path: str,
         body: Mapping[str, object] | None = None,
     ) -> object:
-        conn = http.client.HTTPConnection(
-            self._config.host,
-            self._config.port,
-            timeout=self._config.timeout_seconds,
-        )
-        try:
-            headers: dict[str, str] = {"Accept": "application/json"}
-            payload: bytes | None = None
-            if body is not None:
-                headers["Content-Type"] = "application/json"
-                payload = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
-            conn.request(method, path, body=payload, headers=headers)
-            response = conn.getresponse()
-            raw_bytes = response.read()
-            if response.status != 200:
-                text = raw_bytes.decode("utf-8", errors="replace").strip()
-                raise CouplingRoutingError(
-                    f"Valhalla {method} {path} returned HTTP {response.status}: {text}"
-                )
-            parsed: object = json.loads(raw_bytes.decode("utf-8"))
-            return parsed
-        finally:
-            conn.close()
+        headers: dict[str, str] = {
+            "Accept": "application/json",
+            "Connection": "keep-alive",
+        }
+        payload: bytes | None = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            payload = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+        for attempt in range(2):
+            conn = self._get_thread_conn()
+            try:
+                conn.request(method, path, body=payload, headers=headers)
+                response = conn.getresponse()
+                raw_bytes = response.read()
+                if response.will_close:
+                    self._drop_thread_conn()
+                if response.status != 200:
+                    text = raw_bytes.decode("utf-8", errors="replace").strip()
+                    raise CouplingRoutingError(
+                        f"Valhalla {method} {path} returned HTTP {response.status}: {text}"
+                    )
+                parsed: object = json.loads(raw_bytes.decode("utf-8"))
+                return parsed
+            except self._RETRYABLE_CONN_ERRORS:
+                self._drop_thread_conn()
+                if attempt == 1:
+                    raise
+        raise CouplingRoutingError(f"Valhalla {method} {path} failed after keep-alive reconnect.")
 
     def check_status(self) -> dict[str, object]:
         """Query GET /status and verify Valhalla returns a JSON object."""

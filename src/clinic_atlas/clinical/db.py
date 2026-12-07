@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Self, cast
 
@@ -51,6 +51,25 @@ class DuckDbSession:
         )
         raw_rows = cast(list[tuple[object, ...]], cursor.fetchall())
         return [tuple(row) for row in raw_rows]
+
+    def iter_batches(
+        self,
+        sql: str,
+        params: Sequence[object] | None = None,
+        *,
+        batch_size: int = 50_000,
+    ) -> Iterator[list[tuple[object, ...]]]:
+        """Execute a query and stream row batches deterministically without full materialization."""
+        if isinstance(batch_size, bool) or batch_size < 1:
+            raise ValueError(f"batch_size must be >= 1, got {batch_size!r}.")
+        cursor = (
+            self._conn.execute(sql) if params is None else self._conn.execute(sql, list(params))
+        )
+        while True:
+            chunk = cast(list[tuple[object, ...]], cursor.fetchmany(batch_size))
+            if not chunk:
+                break
+            yield [tuple(row) for row in chunk]
 
     def fetchone(
         self,

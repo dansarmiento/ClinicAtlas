@@ -48,6 +48,12 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                 action="store_true",
                 help="Sync deterministic mini JSON manifests into data/clinical/.",
             )
+            sub.add_argument(
+                "--max-workers",
+                type=int,
+                default=None,
+                help="Max concurrent single-threaded Synthea city JVMs (default: 4).",
+            )
     return parser.parse_args(list(argv) if argv is not None else None)
 
 
@@ -70,11 +76,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if args.command == "build":
-            receipt = run_clinical_build(
-                repo_root,
-                cohort,
-                sync_committed_mini=bool(args.sync_committed),
-            )
+            if args.max_workers is not None:
+                receipt = run_clinical_build(
+                    repo_root,
+                    cohort,
+                    sync_committed_mini=bool(args.sync_committed),
+                    max_workers=args.max_workers,
+                )
+            else:
+                receipt = run_clinical_build(
+                    repo_root,
+                    cohort,
+                    sync_committed_mini=bool(args.sync_committed),
+                )
             print(f"ClinicAtlas Clinical Build PASS (cohort={receipt.cohort_mode}):")
             print(f"  - C2 Manifest SHA-256: {receipt.c2_sha256}")
             print(f"  - Rollups SHA-256: {receipt.rollups_sha256}")

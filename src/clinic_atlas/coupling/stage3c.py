@@ -79,6 +79,7 @@ from clinic_atlas.coupling.stage3b import (
     C6aTelemetry,
     C6bTelemetry,
     RawClinicIsochrones,
+    build_patient_points_array,
     build_quantized_isochrone_collection,
 )
 
@@ -800,11 +801,14 @@ def run_stage3c(
     drive_secs_by_clinic: dict[str, list[int]] = defaultdict(list)
     reassigned_by_clinic: dict[str, int] = defaultdict(int)
     all_patient_points: list[Point] = []
+    patient_coords: list[tuple[float, float]] = []
     for row in coupling_table.rows:
         drive_secs_by_clinic[row.assigned_clinic_id].append(row.drive_seconds)
         if row.reassigned_from_straight_line:
             reassigned_by_clinic[row.assigned_clinic_id] += 1
         all_patient_points.append(Point(row.snapped_home_lon, row.snapped_home_lat))
+        patient_coords.append((row.snapped_home_lon, row.snapped_home_lat))
+    patient_points_array = build_patient_points_array(patient_coords)
 
     window_bounds = WindowBounds(
         window_start_date=WINDOW_START_DATE,
@@ -899,6 +903,7 @@ def run_stage3c(
                 raw_iso,
                 all_patient_points,
                 simplify_tolerance=tol,
+                patient_points_array=patient_points_array,
             )
             catchment_20m = iso_fc.features[1].properties.patient_count
             candidate_c5 = ClinicDashboardShard(

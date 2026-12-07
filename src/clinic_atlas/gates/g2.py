@@ -16,8 +16,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import duckdb
-from shapely.geometry import MultiPolygon, Point, Polygon, shape
-from shapely.prepared import prep
+from shapely.geometry import MultiPolygon, Polygon, shape
 
 from clinic_atlas.clinical.config import (
     DISALLOWED_STAGED_COLUMN_TOKENS,
@@ -68,6 +67,7 @@ from clinic_atlas.coupling.config import (
     load_locked_valhalla_version,
 )
 from clinic_atlas.coupling.stage3a import load_mainland_zip_catalog
+from clinic_atlas.coupling.stage3b import build_patient_points_array, count_covered_points
 from clinic_atlas.coupling.stage3c import CouplingBuildManifest, CouplingReconciliationReport
 from clinic_atlas.coupling.valhalla_client import CouplingValhallaClient, HttpCouplingValhallaClient
 from clinic_atlas.coupling.verify import run_coupling_build
@@ -407,7 +407,12 @@ def run_g2(
         )
 
         expected_valhalla = load_locked_valhalla_version(root)
-        status_obj = factory().check_status()
+        preflight_client = factory()
+        try:
+            status_obj = preflight_client.check_status()
+        finally:
+            if isinstance(preflight_client, HttpCouplingValhallaClient):
+                preflight_client.close()
         if str(status_obj.get("version") or "").strip() != expected_valhalla:
             raise ValueError(
                 f"Valhalla version mismatch: expected {expected_valhalla}, "
@@ -468,16 +473,22 @@ def run_g2(
         m2_run_1_s = time.monotonic() - t_m2
 
         t_m3 = time.monotonic()
-        run_coupling_build(
-            root,
-            cohort,
-            scratch_override=run_1_root,
-            primary_scratch_override=primary_scratch,
-            valhalla_client=factory(),
-            sync_committed_mini=False,
-            env=env,
-            verify_asset_digests=verify_asset_digests,
-        )
+        r1_client = factory()
+        try:
+            run_coupling_build(
+                root,
+                cohort,
+                scratch_override=run_1_root,
+                primary_scratch_override=primary_scratch,
+                valhalla_client=r1_client,
+                sync_committed_mini=False,
+                env=env,
+                verify_asset_digests=verify_asset_digests,
+                valhalla_workers=4 if isinstance(r1_client, HttpCouplingValhallaClient) else 1,
+            )
+        finally:
+            if isinstance(r1_client, HttpCouplingValhallaClient):
+                r1_client.close()
         m3_run_1_s = time.monotonic() - t_m3
         run_1_ok = True
         results.append(
@@ -513,16 +524,22 @@ def run_g2(
         m2_run_2_s = time.monotonic() - t_m2
 
         t_m3 = time.monotonic()
-        run_coupling_build(
-            root,
-            cohort,
-            scratch_override=run_2_root,
-            primary_scratch_override=primary_scratch,
-            valhalla_client=factory(),
-            sync_committed_mini=False,
-            env=env,
-            verify_asset_digests=verify_asset_digests,
-        )
+        r2_client = factory()
+        try:
+            run_coupling_build(
+                root,
+                cohort,
+                scratch_override=run_2_root,
+                primary_scratch_override=primary_scratch,
+                valhalla_client=r2_client,
+                sync_committed_mini=False,
+                env=env,
+                verify_asset_digests=verify_asset_digests,
+                valhalla_workers=4 if isinstance(r2_client, HttpCouplingValhallaClient) else 1,
+            )
+        finally:
+            if isinstance(r2_client, HttpCouplingValhallaClient):
+                r2_client.close()
         m3_run_2_s = time.monotonic() - t_m3
         run_2_ok = True
         results.append(
@@ -740,9 +757,9 @@ def run_g2(
         try:
             if c3_table is None:
                 raise ValueError("C3 unavailable for isochrone PIP recomputation.")
-            patient_pts = [
-                Point(row.snapped_home_lon, row.snapped_home_lat) for row in c3_table.rows
-            ]
+            patient_pts_arr = build_patient_points_array(
+                [(row.snapped_home_lon, row.snapped_home_lat) for row in c3_table.rows]
+            )
             for clinic in registry.clinics:
                 cid = clinic.clinic_id
                 raw_c5 = cast(
@@ -764,7 +781,7 @@ def run_g2(
                     geom = shape(feat["geometry"])
                     if not geom.is_valid or not isinstance(geom, (Polygon, MultiPolygon)):
                         raise ValueError(f"C5 '{cid}' {minutes}m serialized polygon invalid.")
-                    recomputed = sum(1 for pt in patient_pts if prep(geom).covers(pt))
+                    recomputed = count_covered_points(geom, patient_pts_arr)
                     if recomputed != props["patient_count"]:
                         raise ValueError(
                             f"C5 '{cid}' {minutes}m PIP drift: json={props['patient_count']} "

@@ -192,7 +192,7 @@ class StagingAudit:
 
 
 def _normalize_clean_name(name: str) -> str:
-    return " ".join(name.replace(",", "").replace("\r", "").replace("\n", "").split()).upper()
+    return " ".join(name.replace(",", " ").replace("\r", "").replace("\n", "").split()).upper()
 
 
 def _create_staging_tables(session: DuckDbSession) -> None:
@@ -836,11 +836,12 @@ def _compute_canonical_table_hashes(
         hasher.update(buf.getvalue().encode("utf-8"))
 
         query = f"SELECT {', '.join(select_exprs)} FROM {table_name} t ORDER BY {order_expr}"
-        for row in session.fetchall(query):
-            buf.seek(0)
-            buf.truncate(0)
-            writer.writerow([_format_canonical_cell(cell) for cell in row])
-            hasher.update(buf.getvalue().encode("utf-8"))
+        for row_batch in session.iter_batches(query, batch_size=50_000):
+            for row in row_batch:
+                buf.seek(0)
+                buf.truncate(0)
+                writer.writerow([_format_canonical_cell(cell) for cell in row])
+                hasher.update(buf.getvalue().encode("utf-8"))
 
         table_hashes[table_name] = hasher.hexdigest()
 

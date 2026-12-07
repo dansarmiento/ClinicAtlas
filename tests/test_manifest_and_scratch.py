@@ -32,7 +32,7 @@ def _load_repo_manifest_dict() -> dict[str, Any]:
 
 def test_repo_manifest_is_locked_at_m1_and_pending_manifest_blocks_m1() -> None:
     manifest = InputLockManifest.model_validate(_load_repo_manifest_dict())
-    assert manifest.active_milestone == MilestoneId.M4
+    assert manifest.active_milestone == MilestoneId.M5
     assert len(manifest.assets) == 7
     assert all(entry.status == "LOCKED" for entry in manifest.assets)
     assert all(entry.required_by_milestone == MilestoneId.M1 for entry in manifest.assets)
@@ -41,6 +41,7 @@ def test_repo_manifest_is_locked_at_m1_and_pending_manifest_blocks_m1() -> None:
     validate_manifest_for_milestone(manifest, MilestoneId.M2)
     validate_manifest_for_milestone(manifest, MilestoneId.M3)
     validate_manifest_for_milestone(manifest, MilestoneId.M4)
+    validate_manifest_for_milestone(manifest, MilestoneId.M5)
 
     pending_payload = copy.deepcopy(_load_repo_manifest_dict())
     pending_payload["active_milestone"] = "M0"

@@ -48,6 +48,12 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                 action="store_true",
                 help="Sync deterministic mini manifest & reconciliation into data/coupling/.",
             )
+            sub.add_argument(
+                "--valhalla-workers",
+                type=int,
+                default=None,
+                help="Max concurrent Valhalla requests in Stage 3B (default: 4).",
+            )
     return parser.parse_args(list(argv) if argv is not None else None)
 
 
@@ -71,11 +77,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if args.command == "build":
-            receipt = run_coupling_build(
-                repo_root,
-                cohort,
-                sync_committed_mini=bool(args.sync_committed),
-            )
+            if args.valhalla_workers is not None:
+                receipt = run_coupling_build(
+                    repo_root,
+                    cohort,
+                    sync_committed_mini=bool(args.sync_committed),
+                    valhalla_workers=args.valhalla_workers,
+                )
+            else:
+                receipt = run_coupling_build(
+                    repo_root,
+                    cohort,
+                    sync_committed_mini=bool(args.sync_committed),
+                )
             manifest = receipt.build_manifest
             print(f"ClinicAtlas Coupling Build PASS (cohort={receipt.cohort_mode}):")
             print(f"  - Coupled Patients: {receipt.reconciliation.tier2_patients_coupled}")
