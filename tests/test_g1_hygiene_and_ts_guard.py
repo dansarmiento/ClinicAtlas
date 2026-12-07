@@ -52,13 +52,13 @@ def _install_fake_tsc(repo: Path, *, exit_code: int) -> None:
     tsc_bin.chmod(0o755)
 
 
-def test_real_repo_g1_non_subprocess_checks_and_ts_deferred_status() -> None:
-    report = run_g1(repo_root=_REPO_ROOT, milestone=MilestoneId.M0, run_subprocess_tools=False)
+def test_real_repo_g1_non_subprocess_checks_and_ts_m4_pass() -> None:
+    report = run_g1(repo_root=_REPO_ROOT, milestone=MilestoneId.M4, run_subprocess_tools=False)
     assert report.passed
     by_name = {res.name: res for res in report.results}
     assert by_name["input_lock_manifest"].status == CheckStatus.PASS
     assert by_name["municipality_normalization"].status == CheckStatus.PASS
-    assert by_name["web_fence_and_ts_guard"].status == CheckStatus.DEFERRED_UNTIL_M4
+    assert by_name["web_fence_and_ts_guard"].status == CheckStatus.PASS
     assert by_name["repo_hygiene_scan"].status == CheckStatus.PASS
     assert by_name["g1_runtime_budget"].status == CheckStatus.PASS
 
@@ -172,3 +172,98 @@ def test_g1_budget_fails_closed_and_missing_tool_returns_fail(tmp_path: Path) ->
     )
     assert missing.status == CheckStatus.FAIL
     assert "not found" in missing.detail
+
+
+def test_web_package_lock_structural_hygiene_and_dist_exclusion(tmp_path: Path) -> None:
+    import json
+
+    repo = _copy_minimal_repo(tmp_path)
+    (repo / "web" / "tsconfig.json").write_text('{"compilerOptions":{"strict":true}}\n')
+    _install_fake_tsc(repo, exit_code=0)
+
+    npm_url = "https:" + "//registry.npmjs.org/maplibre-gl/-/maplibre-gl-6.21.0.tgz"
+    sponsor_url = "https:" + "//github.com/maplibre/maplibre-gl-js?sponsor=1"
+    valid_lock = {
+        "name": "clinic-atlas-web",
+        "lockfileVersion": 3,
+        "packages": {
+            "node_modules/maplibre-gl": {
+                "version": "6.21.0",
+                "resolved": npm_url,
+                "funding": {"type": "github", "url": sponsor_url},
+            }
+        },
+    }
+    lock_path = repo / "web" / "package-lock.json"
+    lock_path.write_text(json.dumps(valid_lock), encoding="utf-8")
+
+    # Built artifacts in web/dist/ are excluded from check_web_fence_and_typescript
+    dist_dir = repo / "web" / "dist"
+    dist_dir.mkdir(parents=True)
+    (dist_dir / "bundle.js").write_text("// " + "https:" + "//example.invalid/doc\n")
+
+    assert check_web_fence_and_typescript(repo, MilestoneId.M4).status == CheckStatus.PASS
+    assert check_repo_hygiene(repo).status == CheckStatus.PASS
+
+    # Non-registry resolved URL must fail both web fence and hygiene scan
+    bad_resolved = {
+        "lockfileVersion": 3,
+        "packages": {"node_modules/evil": {"resolved": "https:" + "//evil.example/pkg.tgz"}},
+    }
+    lock_path.write_text(json.dumps(bad_resolved), encoding="utf-8")
+    assert check_web_fence_and_typescript(repo, MilestoneId.M4).status == CheckStatus.FAIL
+    assert check_repo_hygiene(repo).status == CheckStatus.FAIL
+
+    # Arbitrary non-funding URL outside resolved must fail
+    bad_arbitrary = {
+        "lockfileVersion": 3,
+        "packages": {
+            "node_modules/maplibre-gl": {
+                "resolved": npm_url,
+                "homepage": "https:" + "//evil.example/",
+            }
+        },
+    }
+    lock_path.write_text(json.dumps(bad_arbitrary), encoding="utf-8")
+    assert check_web_fence_and_typescript(repo, MilestoneId.M4).status == CheckStatus.FAIL
+    assert check_repo_hygiene(repo).status == CheckStatus.FAIL
+
+    # Local file:// URI or home path inside lockfile must fail hygiene scan
+    bad_local = {"lockfileVersion": 3, "note": "fi" + "le:" + "///tmp/pkg.tgz"}
+    lock_path.write_text(json.dumps(bad_local), encoding="utf-8")
+    assert check_repo_hygiene(repo).status == CheckStatus.FAIL
+
+    # Local home path leak must fail hygiene scan
+    bad_home = {"lockfileVersion": 3, "note": "/" + "Us" + "ers/alice/pkg.tgz"}
+    lock_path.write_text(json.dumps(bad_home), encoding="utf-8")
+    assert check_repo_hygiene(repo).status == CheckStatus.FAIL
+
+    # URL hidden inside a JSON key must fail
+    bad_key = {
+        "lockfileVersion": 3,
+        "packages": {("https:" + "//evil.example/pkg"): {"resolved": npm_url}},
+    }
+    lock_path.write_text(json.dumps(bad_key), encoding="utf-8")
+    assert check_web_fence_and_typescript(repo, MilestoneId.M4).status == CheckStatus.FAIL
+    assert check_repo_hygiene(repo).status == CheckStatus.FAIL
+
+    # Resolved string with whitespace + trailing payload must fail even if prefix matches
+    bad_trailing = {
+        "lockfileVersion": 3,
+        "packages": {
+            "node_modules/maplibre-gl": {"resolved": f"{npm_url} trailing-payload"},
+        },
+    }
+    lock_path.write_text(json.dumps(bad_trailing), encoding="utf-8")
+    assert check_web_fence_and_typescript(repo, MilestoneId.M4).status == CheckStatus.FAIL
+    assert check_repo_hygiene(repo).status == CheckStatus.FAIL
+
+    # Funding URL outside 'packages' subtree must fail
+    bad_top_funding = {
+        "lockfileVersion": 3,
+        "funding": {"url": sponsor_url},
+        "packages": {},
+    }
+    lock_path.write_text(json.dumps(bad_top_funding), encoding="utf-8")
+    assert check_web_fence_and_typescript(repo, MilestoneId.M4).status == CheckStatus.FAIL
+    assert check_repo_hygiene(repo).status == CheckStatus.FAIL

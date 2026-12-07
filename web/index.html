@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; child-src 'self' blob:; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'"
+    />
+    <title>ClinicAtlas — Mainland Los Angeles County Utilization Explorer</title>
+    <link rel="stylesheet" href="./assets/app.css" />
+    <script defer src="./assets/app.js"></script>
+  </head>
+  <body>
+    <div
+      id="clinic-atlas-app"
+      class="app-shell"
+      data-ui-state="S0"
+      data-selected-clinic=""
+      data-peer-clinic=""
+      data-route-mode="none"
+      data-active-metric="proc_count_24m"
+      data-city-filter=""
+      data-compare-pick-mode="false"
+    >
+      <div id="map" class="map-canvas" aria-label="Mainland Los Angeles County Clinic Map"></div>
+
+      <header id="hud-bar" class="hud-bar" aria-label="Regional Filter and Metric Controls">
+        <div class="hud-brand">
+          <span class="hud-title">ClinicAtlas</span>
+          <span class="hud-subtitle">Mainland LA Utilization</span>
+        </div>
+
+        <label class="hud-field">
+          <span class="hud-label">Metric</span>
+          <select id="metric-select" data-testid="metric-select" class="hud-select">
+            <option value="proc_count_24m">24m Procedures</option>
+            <option value="lab_count_24m">24m LOINC Labs</option>
+            <option value="img_count_24m">24m Imaging Studies</option>
+            <option value="panel_size">Empaneled Patients</option>
+            <option value="median_drive_seconds">Median Drive Time (min)</option>
+          </select>
+        </label>
+
+        <label class="hud-field">
+          <span class="hud-label">Municipality</span>
+          <select id="city-filter" data-testid="city-filter" class="hud-select">
+            <option value="">All Municipalities</option>
+          </select>
+        </label>
+
+        <div class="hud-search-wrap">
+          <label class="hud-field">
+            <span class="hud-label">Search Clinic</span>
+            <input
+              id="clinic-search"
+              data-testid="clinic-search"
+              class="hud-input"
+              type="search"
+              placeholder="Name or HCAI clinic_id"
+              autocomplete="off"
+              aria-autocomplete="list"
+              aria-controls="search-results"
+            />
+          </label>
+          <ul
+            id="search-results"
+            data-testid="search-results"
+            class="search-results is-hidden"
+            role="listbox"
+            aria-label="Clinic search matches"
+          ></ul>
+        </div>
+
+        <div class="hud-actions">
+          <span id="visible-count" data-testid="visible-count" class="hud-pill">0 / 0 clinics</span>
+          <button
+            id="reset-filters"
+            data-testid="reset-filters"
+            type="button"
+            class="btn btn-secondary"
+          >
+            Reset
+          </button>
+        </div>
+      </header>
+
+      <aside id="map-legend" data-testid="map-legend" class="map-legend" aria-label="Metric Scale Legend"></aside>
+
+      <div id="map-tooltip" data-testid="map-tooltip" class="map-tooltip is-hidden" role="status"></div>
+
+      <div
+        id="route-midpoint-badge"
+        data-testid="route-midpoint-badge"
+        class="route-midpoint-badge is-hidden"
+        aria-live="polite"
+      ></div>
+
+      <div id="status-banner" data-testid="status-banner" class="status-banner is-hidden" role="alert"></div>
+
+      <aside
+        id="clinic-drawer"
+        data-testid="clinic-drawer"
+        class="clinic-drawer is-hidden"
+        aria-label="Per-Clinic Utilization Mini Dashboard"
+      ></aside>
+
+      <section
+        id="pairwise-card"
+        data-testid="pairwise-card"
+        class="pairwise-card is-hidden"
+        aria-label="Pairwise Clinic Route Comparison"
+      ></section>
+    </div>
+  </body>
+</html>

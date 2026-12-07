@@ -655,6 +655,7 @@ def test_coupling_verify_determinism_and_cli_fail_paths(
     )
     assert preflight.clinic_count == 15
 
+    monkeypatch.setenv("CLINIC_ATLAS_SCRATCH_DIR", str(scratch))
     verify_ok = verify_coupling_determinism(
         _REPO_ROOT,
         "mini",

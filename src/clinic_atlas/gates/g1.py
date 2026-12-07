@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import cast
 
 from clinic_atlas.contracts.manifest import (
     MILESTONE_ORDER,
@@ -35,6 +36,8 @@ _LOCAL_HOME_PATH_RE = re.compile(
     "(?<![A-Za-z0-9_])/(?:" + "Us" + "ers|" + "ho" + "me)/[A-Za-z0-9._-]+"
 )
 _EXTERNAL_URL_RE = re.compile("https?:" + "//[^\\s\"'<>`]+", re.IGNORECASE)
+_NPM_REGISTRY_PREFIX: str = "https:" + "//registry.npmjs.org/"
+_NPM_LOCK_RELPATH: str = "web/package-lock.json"
 _ALLOWED_W3C_XML_NAMESPACES: frozenset[str] = frozenset(
     {
         "http:" + "//www.w3.org/2000/svg",
@@ -182,6 +185,52 @@ def _find_disallowed_urls(text: str) -> list[str]:
     return hits
 
 
+def _find_disallowed_npm_lock_urls(text: str) -> list[str]:
+    """Validate web/package-lock.json URLs: only npm registry 'resolved' and 'funding' URLs."""
+    try:
+        parsed: object = json.loads(text)
+    except json.JSONDecodeError:
+        return ["invalid JSON in web/package-lock.json"]
+
+    hits: list[str] = []
+
+    def _walk(node: object, *, in_packages: bool, in_funding: bool) -> None:
+        if isinstance(node, dict):
+            mapping = cast("dict[object, object]", node)
+            for raw_key, value in mapping.items():
+                key = str(raw_key)
+                hits.extend(_find_disallowed_urls(key))
+                if key == "resolved":
+                    if not isinstance(value, str):
+                        hits.append(f"non-string resolved entry: {value!r}")
+                        continue
+                    urls = _find_disallowed_urls(value)
+                    if (
+                        any(ch.isspace() for ch in value)
+                        or not value.startswith(_NPM_REGISTRY_PREFIX)
+                        or len(urls) != 1
+                    ):
+                        hits.append(value)
+                elif key == "packages":
+                    _walk(value, in_packages=True, in_funding=False)
+                elif key == "funding" and in_packages:
+                    _walk(value, in_packages=True, in_funding=True)
+                else:
+                    _walk(
+                        value,
+                        in_packages=in_packages,
+                        in_funding=(in_funding and key == "url"),
+                    )
+        elif isinstance(node, list):
+            for item in cast("list[object]", node):
+                _walk(item, in_packages=in_packages, in_funding=in_funding)
+        elif isinstance(node, str) and not in_funding:
+            hits.extend(_find_disallowed_urls(node))
+
+    _walk(parsed, in_packages=False, in_funding=False)
+    return hits
+
+
 def _is_binary_file(path: Path) -> bool:
     try:
         with path.open("rb") as handle:
@@ -284,7 +333,12 @@ def check_web_fence_and_typescript(repo_root: Path, milestone: MilestoneId) -> C
     all_web_files = sorted(
         p
         for p in web_dir.rglob("*")
-        if p.is_file() and "node_modules" not in p.parts and p.name not in _EXCLUDED_SCAN_FILES
+        if (
+            p.is_file()
+            and "node_modules" not in p.parts
+            and "dist" not in p.parts
+            and p.name not in _EXCLUDED_SCAN_FILES
+        )
     )
 
     py_files = [
@@ -303,8 +357,14 @@ def check_web_fence_and_typescript(repo_root: Path, milestone: MilestoneId) -> C
         if _is_binary_file(candidate):
             continue
         text = candidate.read_text(encoding="utf-8", errors="ignore")
-        if _find_disallowed_urls(text):
-            url_hits.append(candidate.relative_to(repo_root).as_posix())
+        rel = candidate.relative_to(repo_root).as_posix()
+        disallowed = (
+            _find_disallowed_npm_lock_urls(text)
+            if rel == _NPM_LOCK_RELPATH
+            else _find_disallowed_urls(text)
+        )
+        if disallowed:
+            url_hits.append(rel)
     if url_hits:
         return CheckResult(
             name="web_fence_and_ts_guard",
@@ -401,8 +461,14 @@ def check_repo_hygiene(repo_root: Path) -> CheckResult:
             violations.append(f"{rel}: local file:// URI detected")
         if _LOCAL_HOME_PATH_RE.search(text):
             violations.append(f"{rel}: hardcoded user home path detected")
-        if (rel.startswith("src/") or rel.startswith("web/")) and _find_disallowed_urls(text):
-            violations.append(f"{rel}: external runtime URL detected")
+        if rel.startswith("src/") or rel.startswith("web/"):
+            disallowed = (
+                _find_disallowed_npm_lock_urls(text)
+                if rel == _NPM_LOCK_RELPATH
+                else _find_disallowed_urls(text)
+            )
+            if disallowed:
+                violations.append(f"{rel}: external runtime URL detected")
 
     if violations:
         return CheckResult(

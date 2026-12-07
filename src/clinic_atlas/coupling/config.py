@@ -98,16 +98,6 @@ class CouplingPaths:
     ) -> CouplingPaths:
         """Resolve repository inputs and strictly off-repo scratch directories."""
         resolved_repo = repo_root.expanduser().resolve()
-        if primary_scratch_override is not None:
-            resolved_primary = primary_scratch_override.expanduser().resolve()
-            if resolved_primary == resolved_repo or resolved_primary.is_relative_to(resolved_repo):
-                raise ValueError(
-                    f"Scratch directory '{resolved_primary}' must reside strictly outside "
-                    f"Git repository root '{resolved_repo}'."
-                )
-        else:
-            resolved_primary = resolve_scratch_dir(resolved_repo, env)
-
         if scratch_override is not None:
             resolved_scratch = scratch_override.expanduser().resolve()
             if resolved_scratch == resolved_repo or resolved_scratch.is_relative_to(resolved_repo):
@@ -116,6 +106,21 @@ class CouplingPaths:
                     f"Git repository root '{resolved_repo}'."
                 )
         else:
+            resolved_scratch = None
+
+        if primary_scratch_override is not None:
+            resolved_primary = primary_scratch_override.expanduser().resolve()
+            if resolved_primary == resolved_repo or resolved_primary.is_relative_to(resolved_repo):
+                raise ValueError(
+                    f"Scratch directory '{resolved_primary}' must reside strictly outside "
+                    f"Git repository root '{resolved_repo}'."
+                )
+        elif resolved_scratch is not None:
+            resolved_primary = resolved_scratch
+        else:
+            resolved_primary = resolve_scratch_dir(resolved_repo, env)
+
+        if resolved_scratch is None:
             resolved_scratch = resolved_primary
 
         if clinical_scratch_override is not None:
@@ -134,14 +139,15 @@ class CouplingPaths:
         _, pmtiles_relpath = load_locked_asset_digest_and_relpath(
             resolved_repo, "protomaps_pmtiles_build"
         )
+        use_primary_override = primary_scratch_override is not None or scratch_override is not None
         jar_path = (
             (resolved_primary / jar_relpath).resolve()
-            if primary_scratch_override is not None
+            if use_primary_override
             else resolve_scratch_asset_path(resolved_repo, jar_relpath, env)
         )
         pmtiles_path = (
             (resolved_primary / pmtiles_relpath).resolve()
-            if primary_scratch_override is not None
+            if use_primary_override
             else resolve_scratch_asset_path(resolved_repo, pmtiles_relpath, env)
         )
         return cls(
